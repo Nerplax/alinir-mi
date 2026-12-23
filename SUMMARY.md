@@ -20,9 +20,11 @@ Tüm değişiklikler uçtan uca doğrulandı (`npm run check`: **0 TypeScript ha
   - Mevcut mühürlü `ALINIR_BACKUP_KEY` (ve `ALINIR_ADMIN_KEY`, `ALINIR_ADMIN_TOTP_SECRET`, `ALINIR_EXPO_PUSH_ACCESS_TOKEN`) anahtarlarına **hiç dokunulmadı**.
   - `server/offsite-backup.mjs`: Railway Bucket'ların (`t3.storageapi.dev`) `virtual-host` URL stilini otomatik tanıması için `forcePathStyle` mantığı güncellendi (`ALINIR_BACKUP_S3_FORCE_PATH_STYLE` ile de geçersiz kılınabilir).
   - Railway `energetic-encouragement` başlatma komutu (`startCommand`) `node server/index.mjs` olarak ayarlandı (değişkenler `skipDeploys: true` ile kaydedildi, çalışan canlı servis kesintiye uğratılmadı).
-- **Tek kalan adım (Railway GitHub App yetkisi):**
-  - `connect-service-source` çağrısı yeni oluşturulan özel repo için Railway'den `User does not have access to the repo` yanıtı döndü.
-  - GitHub → **Settings → Applications → Installed GitHub Apps → Railway** (`https://github.com/settings/installations`) sayfasından `Nerplax/alinir-mi` reposuna erişim izni verilip Railway servisine bağlandığında yeni kod + `alinir-media` (`mediaStorage: "s3"`) + `alinir-backups` (`backupOffsite: true`) sıfır kayıpla otomatik dağıtılır.
+- **Canlı Dağıtım & Doğrulama (Tamamlandı):**
+  - `energetic-encouragement` servisi `Nerplax/alinir-mi` (`main`) reposuna bağlandı ve dağıtım (`68313c02-8da7-42ee-b242-a0f3d31050bd`) **SUCCESS** ile yayına alındı.
+  - Canlı `GET /health` yanıtı: `{"ok":true,"mediaStorage":"s3","emailRecovery":false,"pushEnabled":true,"backupOffsite":true}`.
+  - İlk şifreli yedek (`alinir-mi/beta/sqlite/2026-12-23.alinir.enc`) Avrupa (`ams`) bölgesindeki `alinir-backups` deposuna otomatik yüklendi.
+  - Better Stack monitörü (`5327456`, `Alınır mı? Beta API`) dağıtım sonrası kontrolde **UP** olarak doğrulandı.
 
 ### Aşama 2: Kullanıcı Adı (`@kullanıcı_adı`) + İsim Sistemi
 - **Ortak Doğrulama & Kurallar (`shared/username.ts`, `shared/model.ts`):**
@@ -59,17 +61,24 @@ Tüm değişiklikler uçtan uca doğrulandı (`npm run check`: **0 TypeScript ha
 | Servis | Durum | Kaynak / Not |
 | --- | --- | --- |
 | **GitHub** | ✅ Yayında | `https://github.com/Nerplax/alinir-mi` (özel repo, `main` dalı güncel). *Not: Yerel Windows Git Credential Manager oturumu kapalı olduğu için uzak aktarım bağlı `gh` eklentisi API'si üzerinden yapıldı.* |
-| **Railway Servis** | ⚠️ GitHub App izni bekliyor | `energetic-encouragement` (`e36bdd41-3515-4a6a-826d-88eaa13200ad`, `iad`, `/data` `500 MB`). `startCommand: "node server/index.mjs"` ve 25 değişken (medya + yedek dahil) hazır; canlı servis kesintisiz ayakta. |
-| **Railway Medya Bucket** | ✅ Bağlandı (sonraki deploy'da etkin) | `alinir-media` (`a6eedbc9-b8af-45e3-8ae1-8f89e63a5094`, `iad`, `alinir-media-amizfae6ahic`). |
-| **Railway Yedek Bucket** | ✅ Oluşturuldu ve bağlandı | `alinir-backups` (`7aa26cdb-9958-40db-b268-ea50abc31677`, `ams`, `alinir-backups-o5841vd7ko`). |
+| **Railway Servis** | ✅ Canlıda (Otomatik Dağıtım) | `energetic-encouragement` (`e36bdd41-3515-4a6a-826d-88eaa13200ad`, `iad`, `/data` `500 MB`) → `Nerplax/alinir-mi@main` bağlı (`68313c02`, **SUCCESS**). `startCommand: "node server/index.mjs"`. |
+| **Railway Medya Bucket** | ✅ Etkin (`mediaStorage: "s3"`) | `alinir-media` (`a6eedbc9-b8af-45e3-8ae1-8f89e63a5094`, `iad`, `alinir-media-amizfae6ahic`). |
+| **Railway Yedek Bucket** | ✅ Etkin (`backupOffsite: true`) | `alinir-backups` (`7aa26cdb-9958-40db-b268-ea50abc31677`, `ams`, `alinir-backups-o5841vd7ko`) — `2026-12-23.alinir.enc` yüklendi. |
 | **Better Stack** | ✅ UP | Monitör `5327456` (`Alınır mı? Beta API`) → `https://energetic-encouragement-production-0cb39c9e.up.railway.app/health` → **UP**. |
 | **Cloudflare** | ✅ Erişim var (R2 pasif) | R2 panelden kapalı (`HTTP 403 code 10042`); yedekler `ams` Railway Bucket'ına yönlendirildi. |
 | **Firebase / Expo** | ✅ Doğrulandı | `alinir-mi-bildirim` · `@honeymustard0644/alinir-mi` (`3a3020b5-21d9-495f-b100-2755aba14c25`). |
 
 ---
 
-## 3. Sonraki Tek Adım (Canlı Dağıtım Aktivasyonu)
+## 3. Tamamlanan Teslim Durumu
 
-1. `https://github.com/settings/installations` sayfasında **Railway** GitHub App ayarını açıp `Nerplax/alinir-mi` özel reposuna erişim izni ver.
-2. Ardından Railway'de (veya bu sohbette "Railway'e bağla ve dağıt" diyerek) `energetic-encouragement` servisini `Nerplax/alinir-mi` (`main`) reposuna bağla.
-3. Dağıtım bitince `GET https://energetic-encouragement-production-0cb39c9e.up.railway.app/health` yanıtında `mediaStorage: "s3"` ve `backupOffsite: true` olduğunu ve Better Stack monitörünün `UP` kaldığını doğrula.
+- İlk 3 aşama (`GitHub + Railway + Depolama`, `@kullanıcı_adı + İsim`, `Yeni Rozet Sistemi`) canlıya alındı ve doğrulandı.
+- **Aşama 4 — Türkiye Beta Sertleştirme ve UX Toparlaması (23 Aralık 2026):**
+  - `YAYIN-HAZIRLIK.md` 23 Aralık 2026 gerçek durumuna göre baştan güncellendi.
+  - **Güvenlik, DoS ve Proxy/CORS:** `NODE_ENV=production` iken eski `GET /state` ucu `410 Gone` döner; tüm `GET` okuma uçlarında hız sınırı (`readHeavy`: 45/dk, `readLight`: 180/dk) ve bellek üst sınırı (`20.000` anahtar) etkin; `server/legal.mjs` artık `clientIp(req, trustProxy)` kullanır ve canlıda “Yerel test sürümü” taslak satırını göstermez; `shared/policy.ts` taslak ifadeleri temizlendi; `server/accounts.mjs` e-posta başına 10 başarısız deneme / 15 dk brute-force kilidi ve CGNAT dostu IP limiti (60/dk) eklendi; `server/api/prod-check.mjs` yayıncı ve moderasyon uyarı kontrolleriyle genişletildi.
+  - **Moderasyon & Yönetici Paneli:** `server/moderation.mjs` spam/bahis/ağır küfür/aşırı tekrar/4+ link ve duplicate kopya filtresi + 3 farklı kullanıcı şikâyetinde otomatik geçici gizleme (`ALINIR_AUTO_HIDE_REPORTS`) kazandı; `server/recovery-email.mjs` içine Resend tabanlı `adminAlertTransport` (`ALINIR_ADMIN_ALERT_EMAIL`) eklendi; `server/admin.mjs` arama/filtre, **Üyeler** sekmesi ve tek tık **Gizle ve hesabı askıya al** (`hide_and_suspend`) kazandı.
+  - **Misafir Salt-Okunur Gezinti & Akıllı Push:** `ALINIR_GUEST_BROWSE` (varsayılan açık; `0` ile kapatılabilir) ile 18+ sözleşme onayı sonrası misafir kullanıcı akışı, detayları, aramayı ve fotoğrafları salt-okunur gezebilir; oy/yorum/soru/kaydet/upload denemesinde giriş penceresi (`Sheet`) açılır (`403` koruması sunucuda kesin). `server/push.mjs` bildirim gövdesine ürün adını ekler (yorum metni gizli kalır); `DeviceNotifications.tsx` içine soru detayında beliren bağlamlı `PushPromptBanner` eklendi.
+  - **Frontend Performans & Crash Koruması:** `QuestionDetail.tsx` ve `Discover.tsx` `state.people[...]` null-safety düzeltildi; `App.tsx` `modelIndex` yalnız `posts`/`photos` değişiminde çalışacak şekilde ayrıldı; `stateMerge.ts` önbelleği 240 soruyla (kullanıcı/kayıt/takip soruları sabitlenerek) sınırlandı; `FeedCard` `React.memo` ile sarıldı; `QuestionForm.tsx` altına anlık eksik alan ipucu eklendi.
+  - **Bağımlılık Temizliği:** Kullanılmayan `@react-navigation/native`, `@react-navigation/native-stack`, `react-native-screens` ve `@expo/ui` (toplam 20 paket) `package.json` ve `package-lock.json` içinden güvenle kaldırıldı.
+  - **Doğrulama:** Tam `npm run check` ile `tsc --noEmit` (**0 hata**), `check-i18n.mjs` (**712 / 712 TR/EN metni**) ve tüm sunucu/istemci testleri (**89 / 89 geçti**) doğrulandı.
+- Bundan sonra `Nerplax/alinir-mi` `main` dalına push yapıldığında Railway otomatik derleyip canlıya alır.
