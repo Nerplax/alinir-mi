@@ -1,0 +1,63 @@
+{
+  "name": "alinir-mi",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.ts",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "start": "node scripts/dev.mjs",
+    "preview": "node scripts/dev.mjs --web",
+    "server": "node --env-file-if-exists=.env.local server/index.mjs",
+    "migrate:media": "node --env-file-if-exists=.env.local scripts/migrate-media-to-s3.mjs",
+    "check:prod": "node --env-file-if-exists=.env.local scripts/check-prod.mjs",
+    "typecheck": "tsc --noEmit",
+    "check:i18n": "node scripts/check-i18n.mjs",
+    "check": "npm run typecheck && npm run test",
+    "test": "node scripts/check-i18n.mjs && node --test server/api.test.mjs server/api-enhanced.test.mjs shared/client-logic.test.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1181.0",
+    "@expo/metro-runtime": "~58.0.17",
+    "@expo/ui": "~58.1.2",
+    "@react-navigation/native": "^7.5.3",
+    "@react-navigation/native-stack": "^7.21.2",
+    "base64-js": "^1.5.1",
+    "expo": "~58.0.26",
+    "expo-apple-authentication": "~58.0.3",
+    "expo-application": "~58.1.2",
+    "expo-clipboard": "~58.0.4",
+    "expo-constants": "~58.0.16",
+    "expo-device": "~58.0.5",
+    "expo-file-system": "~58.0.14",
+    "expo-font": "~58.0.12",
+    "expo-haptics": "~58.0.8",
+    "expo-image": "~58.0.19",
+    "expo-image-manipulator": "~58.0.16",
+    "expo-image-picker": "~58.0.10",
+    "expo-notifications": "~58.1.9",
+    "expo-secure-store": "~58.0.3",
+    "expo-status-bar": "~58.0.5",
+    "expo-system-ui": "~58.0.7",
+    "expo-web-browser": "~58.1.0",
+    "fast-png": "^8.0.0",
+    "google-auth-library": "^11.3.4",
+    "jpeg-js": "^0.4.4",
+    "lucide-react-native": "^0.577.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-gesture-handler": "~3.3.0",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-svg": "15.16.0",
+    "react-native-web": "~0.21.4",
+    "sharp": "^0.35.5"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
+  }
+}

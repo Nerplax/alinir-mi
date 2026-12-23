@@ -1,0 +1,14 @@
+node_modules/
+.expo/
+dist/
+public-web/
+.data/
+*.log
+.env*
+google-services.json
+*service-account*.json
+*.p8
+*.apk
+*.aab
+*.keystore
+*.jks

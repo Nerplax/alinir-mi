@@ -1,0 +1,16 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.alinirmi.crashreports'
+version = '1.0.0'
+
+android {
+  namespace 'com.alinirmi.crashreports'
+}
+
+dependencies {
+  implementation platform('com.google.firebase:firebase-bom:35.2.0')
+  implementation 'com.google.firebase:firebase-crashlytics'
+}

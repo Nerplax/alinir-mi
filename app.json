@@ -1,0 +1,72 @@
+{
+  "expo": {
+    "name": "Alınır mı?",
+    "slug": "alinir-mi",
+    "scheme": "alinirmi",
+    "version": "0.1.10",
+    "icon": "./assets/app-icon.png",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "plugins": [
+      "expo-apple-authentication",
+      "expo-notifications",
+      "expo-web-browser",
+      "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Paylaşımına seçtiğin fotoğrafı eklemek için fotoğraf arşivin kullanılır.",
+          "cameraPermission": "Ürünün fotoğrafını doğrudan kamerayla çekip paylaşabilmen için kamera erişimi kullanılır.",
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "locales": {
+      "en": {
+        "ios": {
+          "NSPhotoLibraryUsageDescription": "Choose a photo from your library to share with your post.",
+          "NSCameraUsageDescription": "Take a photo of a product with your camera to share with your post.",
+          "NSLocalNetworkUsageDescription": "Connect to the nearby Alınır mı? development server on your local network."
+        }
+      },
+      "tr": {
+        "ios": {
+          "NSPhotoLibraryUsageDescription": "Paylaşımına seçtiğin fotoğrafı eklemek için fotoğraf arşivin kullanılır.",
+          "NSCameraUsageDescription": "Ürünün fotoğrafını doğrudan kamerayla çekip paylaşabilmen için kamera erişimi kullanılır.",
+          "NSLocalNetworkUsageDescription": "Yakındaki Alınır mı? geliştirme sunucusuna bağlanmak için yerel ağ kullanılır."
+        }
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "com.alinirmi.app",
+      "usesAppleSignIn": true,
+      "infoPlist": {
+        "CFBundleLocalizations": [
+          "tr",
+          "en"
+        ],
+        "NSCameraUsageDescription": "Ürünün fotoğrafını doğrudan kamerayla çekip paylaşabilmen için kamera erişimi kullanılır.",
+        "NSLocalNetworkUsageDescription": "Yakındaki Alınır mı? geliştirme sunucusuna bağlanmak için yerel ağ kullanılır."
+      }
+    },
+    "android": {
+      "package": "com.alinirmi.app",
+      "versionCode": 11,
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-mark.png",
+        "backgroundColor": "#104C50"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "3a3020b5-21d9-495f-b100-2755aba14c25"
+      }
+    },
+    "owner": "honeymustard0644"
+  }
+}

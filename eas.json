@@ -1,0 +1,17 @@
+{
+  "cli": {
+    "appVersionSource": "local"
+  },
+  "build": {
+    "production": {
+      "environment": "production",
+      "android": { "buildType": "app-bundle" }
+    },
+    "localtest": {
+      "distribution": "internal",
+      "environment": "preview",
+      "env": { "ALINIR_ANDROID_LOCAL_TEST": "1" },
+      "android": { "buildType": "apk" }
+    }
+  }
+}
