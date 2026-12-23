@@ -76,6 +76,13 @@ export type CollectionResponse = {
   people: Record<string, PublicProfile>;
 };
 
+export type UsernameAvailability = {
+  available: boolean;
+  normalized: string;
+  reason?: string;
+};
+export type CheckUsername = (raw: string, signal?: AbortSignal) => Promise<UsernameAvailability>;
+
 type Reply = {
   mode?: 'delta' | 'bootstrap';
   revision?: string;
@@ -612,6 +619,15 @@ export function useConnection() {
     [mergeSlice],
   );
 
+  const checkUsername: CheckUsername = useCallback(async (raw, signal) => {
+    if (!session.current) return { available: false, normalized: '', reason: 'Oturum bulunamadı.' };
+    const { data } = await rawRequest<UsernameAvailability>(
+      `/username-available?u=${encodeURIComponent(raw)}`,
+      { token: session.current, signal },
+    );
+    return data ?? { available: false, normalized: '' };
+  }, []);
+
   const fetchLinkPreview: FetchLinkPreview = useCallback(async rawUrl => {
     if (!session.current) throw new RequestError('Oturum bulunamadı.', 401);
     const { data } = await rawRequest<{ preview: LinkPreview }>('/link-preview', {
@@ -804,6 +820,7 @@ export function useConnection() {
     perform,
     refresh: () => refresh(true),
     readFeed,
+    checkUsername,
     fetchLinkPreview,
     fetchSearch,
     fetchRankings,

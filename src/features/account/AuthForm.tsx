@@ -5,10 +5,12 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import * as WebBrowser from 'expo-web-browser';
 import { KeyRound, LockKeyhole, LogIn, Mail, UserRound } from 'lucide-react-native';
 import type { AccountAction, Profile } from '../../../shared/model';
-import type { Perform } from '../../services/connection';
+import { normalizeUsername } from '../../../shared/username';
+import type { CheckUsername, Perform } from '../../services/connection';
 import { currentLanguage, t } from '../../i18n/locale';
 import { strongFace, useTheme } from '../../design/theme';
 import { Button, Field, SegmentedControl } from '../../components/ui';
+import { UsernameField } from '../../components/UsernameField';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -36,16 +38,20 @@ export function AuthForm({
   me,
   busy,
   perform,
+  checkUsername,
 }: {
   me: Profile;
   busy: boolean;
   perform: Perform;
+  checkUsername?: CheckUsername;
 }) {
   const { layout, dark, color } = useTheme();
   const [mode, setMode] = useState<'register' | 'login' | 'reset' | 'emailReset'>('login');
   const [emailCodeSent, setEmailCodeSent] = useState(false);
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
+  const [usernameValid, setUsernameValid] = useState(false);
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [googleUrl, setGoogleUrl] = useState('');
@@ -99,6 +105,7 @@ export function AuthForm({
     setCode('');
     setEmail('');
     setName('');
+    setUsername('');
   }
 
   async function signInWithGoogle() {
@@ -202,7 +209,15 @@ export function AuthForm({
         ]}
       />
       {mode === 'register' && (
-        <Field icon={UserRound} label={t('Hesap adı')} value={name} onChangeText={setName} maxLength={40} />
+        <>
+          <Field icon={UserRound} label={t('İsim')} value={name} onChangeText={setName} maxLength={40} />
+          <UsernameField
+            value={username}
+            onChangeText={setUsername}
+            checkUsername={checkUsername}
+            onValidityChange={setUsernameValid}
+          />
+        </>
       )}
       <Field
         label={t('E-posta adresi')}
@@ -286,6 +301,7 @@ export function AuthForm({
               busy ||
               appleWorking ||
               googleWorking ||
+              (mode === 'register' && (!name.trim() || !usernameValid)) ||
               (mode === 'emailReset' && (code.replace(/\D/g, '').length < 6 || password.length < 8))
             }
             icon={mode === 'login' ? LogIn : mode === 'register' ? UserRound : KeyRound}
@@ -296,6 +312,7 @@ export function AuthForm({
                 email,
                 password,
                 name,
+                ...(mode === 'register' ? { username: normalizeUsername(username) } : {}),
                 code,
               })
             }

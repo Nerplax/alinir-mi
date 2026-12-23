@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, Switch, Text, View } from 'react-native';
 import { Check, Shapes, UserRound } from 'lucide-react-native';
 import { ageGroups, categories, genders, type Profile } from '../../../shared/model';
+import { normalizeUsername, usernameCooldownRemainingDays } from '../../../shared/username';
 import { Choices } from '../../components/ChoiceGroup';
 import { PhotoEditor, type PickedPhoto } from '../../components/PhotoField';
+import { UsernameField } from '../../components/UsernameField';
 import {
   Button,
   CategoryIcon,
@@ -15,24 +17,28 @@ import {
 } from '../../components/ui';
 import { useTheme } from '../../design/theme';
 import { t } from '../../i18n/locale';
-import type { Perform } from '../../services/connection';
+import type { CheckUsername, Perform } from '../../services/connection';
 import { alphabetic, PickerRow } from '../discovery/CatalogPicker';
 
 export function ProfileEditor({
   me,
   busy,
   perform,
+  checkUsername,
   onSaved,
   intro = false,
 }: {
   me: Profile;
   busy: boolean;
   perform: Perform;
+  checkUsername?: CheckUsername;
   onSaved?: () => void;
   intro?: boolean;
 }) {
   const { color, layout } = useTheme();
   const [name, setName] = useState(me.name);
+  const [username, setUsername] = useState(me.username ?? '');
+  const [usernameValid, setUsernameValid] = useState(true);
   const [gender, setGender] = useState(me.gender);
   const [age, setAge] = useState(me.age);
   const [interests, setInterests] = useState(me.interests);
@@ -40,8 +46,13 @@ export function ProfileEditor({
   const [avatar, setAvatar] = useState<PickedPhoto[]>([]);
   const [removeAvatar, setRemoveAvatar] = useState(false);
   const [interestList, setInterestList] = useState(false);
+
+  const normalizedUsername = normalizeUsername(username);
+  const usernameLocked = usernameCooldownRemainingDays(me.usernameChangedAt) > 0 && Boolean(me.username);
+  const usernameChanged = !usernameLocked && normalizedUsername !== (me.username ?? '');
   const dirty =
     name.trim() !== me.name ||
+    usernameChanged ||
     gender !== me.gender ||
     age !== me.age ||
     publicInfo !== (me.shareDemographics === true) ||
@@ -60,7 +71,14 @@ export function ProfileEditor({
           interests: me.interests,
           shareDemographics: me.shareDemographics === true,
         }
-      : { name, gender, age, interests, shareDemographics: publicInfo };
+      : {
+          name,
+          ...(usernameChanged ? { username: normalizedUsername } : {}),
+          gender,
+          age,
+          interests,
+          shareDemographics: publicInfo,
+        };
     const reply = await perform({
       type: 'profile',
       profile,
@@ -86,8 +104,23 @@ export function ProfileEditor({
               {t('Sana uygun soruları bul')}
             </Text>
             <Text style={layout.muted}>
-              {t('Tercihlerin isteğe bağlı. İstediğin zaman profilden değiştirebilirsin.')}
+              {t('Kullanıcı adını şimdi belirleyebilir veya tercihlerini istediğin zaman profilden değiştirebilirsin.')}
             </Text>
+            <View style={{ gap: 8 }}>
+              <SettingsSectionLabel>{t('Profil')}</SettingsSectionLabel>
+              <SettingsGroup style={{ padding: 14, gap: 14 }}>
+                <Field icon={UserRound} label={t('İsim')} value={name} onChangeText={setName} maxLength={40} />
+                <UsernameField
+                  value={username}
+                  onChangeText={setUsername}
+                  currentUsername={me.username}
+                  usernameChangedAt={me.usernameChangedAt}
+                  checkUsername={checkUsername}
+                  onValidityChange={setUsernameValid}
+                  showCooldownHint
+                />
+              </SettingsGroup>
+            </View>
           </>
         ) : (
           <View style={{ gap: 8 }}>
@@ -102,7 +135,16 @@ export function ProfileEditor({
                 onRemove={setRemoveAvatar}
                 limit={1}
               />
-              <Field icon={UserRound} label={t('Görünen ad')} value={name} onChangeText={setName} maxLength={40} />
+              <Field icon={UserRound} label={t('İsim')} value={name} onChangeText={setName} maxLength={40} />
+              <UsernameField
+                value={username}
+                onChangeText={setUsername}
+                currentUsername={me.username}
+                usernameChangedAt={me.usernameChangedAt}
+                checkUsername={checkUsername}
+                onValidityChange={setUsernameValid}
+                showCooldownHint
+              />
             </SettingsGroup>
           </View>
         )}
@@ -172,7 +214,7 @@ export function ProfileEditor({
           <Button
             icon={Check}
             title={t(intro ? 'Devam et' : 'Değişiklikleri kaydet')}
-            disabled={busy || !name.trim()}
+            disabled={busy || !name.trim() || (usernameChanged && !usernameValid)}
             onPress={() => void save()}
           />
           {intro && <Button kind="secondary" title={t('Şimdilik geç')} disabled={busy} onPress={() => void save(true)} />}

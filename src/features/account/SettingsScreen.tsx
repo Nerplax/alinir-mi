@@ -11,8 +11,8 @@ import {
   SettingsSectionLabel,
 } from '../../components/ui';
 import { palettes, useTheme } from '../../design/theme';
-import { displayName, t } from '../../i18n/locale';
-import type { Perform } from '../../services/connection';
+import { displayName, handleLabel, t } from '../../i18n/locale';
+import type { CheckUsername, Perform } from '../../services/connection';
 import { SupportPanel } from '../../services/Diagnostics';
 import { titles, type Page, type SimplePage } from '../../shell/routes';
 import { DeviceNotifications } from '../activity/DeviceNotifications';
@@ -30,6 +30,7 @@ export function SettingsScreen({
   state,
   busy,
   perform,
+  checkUsername,
   recovery,
   dismissRecovery,
   contentStyle,
@@ -43,6 +44,7 @@ export function SettingsScreen({
   state: AppState;
   busy: boolean;
   perform: Perform;
+  checkUsername?: CheckUsername;
   recovery: string;
   dismissRecovery: () => void;
   contentStyle: StyleProp<ViewStyle>;
@@ -84,7 +86,7 @@ export function SettingsScreen({
                 grouped
                 icon={Pencil}
                 title={t(titles.profileEdit)}
-                value={displayName(state.me.name)}
+                value={state.me.username ? handleLabel(state.me) : displayName(state.me.name)}
                 onPress={() => openPage('profileEdit')}
               />
             </SettingsGroup>
@@ -141,6 +143,7 @@ export function SettingsScreen({
             me={state.me}
             busy={busy}
             perform={perform}
+            checkUsername={checkUsername}
           />
         </ScrollView>
       )}

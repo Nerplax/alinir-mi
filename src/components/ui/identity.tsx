@@ -156,30 +156,40 @@ export function ProfileName({
   person,
   memberId,
   compact,
+  showFullName = false,
+  large = false,
 }: {
   name: string;
   person?: PublicProfile;
   memberId?: string;
   compact?: boolean;
+  showFullName?: boolean;
+  large?: boolean;
 }) {
   const { color, layout } = useTheme();
   const open = useContext(MemberNavigation);
   const navigate = open && memberId && person && person.profileVisible !== false ? () => open(memberId) : undefined;
   const GenderIcon = person?.gender === 'Kadın' ? Venus : person?.gender === 'Erkek' ? Mars : CircleUserRound;
+  const shown = !showFullName && person?.username ? `@${person.username}` : name;
   const label = (
     <Text
       numberOfLines={1}
-      style={[layout.heading, { flexShrink: 1 }, compact && { fontSize: 13, lineHeight: 18 }, navigate && { color: color.primary }]}
+      style={[
+        large ? layout.section : layout.heading,
+        { flexShrink: 1 },
+        compact && { fontSize: 13, lineHeight: 18 },
+        navigate && { color: color.primary },
+      ]}
     >
-      {name}
+      {shown}
     </Text>
   );
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
       {navigate ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={msg('{0} profilini aç', name)}
+          accessibilityLabel={msg('{0} profilini aç', shown)}
           hitSlop={6}
           onPress={navigate}
           style={({ pressed }) => ({ flexShrink: 1, opacity: pressed ? 0.65 : 1 })}

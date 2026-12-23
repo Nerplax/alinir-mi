@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Keyboard, Text, View } from 'react-native';
 import { Check, KeyRound, LockKeyhole, LogOut, Mail, ShieldCheck, Trash2 } from 'lucide-react-native';
 import type { AccountAction, Profile } from '../../../shared/model';
-import type { Perform } from '../../services/connection';
+import type { CheckUsername, Perform } from '../../services/connection';
 import { currentLanguage, displayName, t } from '../../i18n/locale';
 import { strongFace, useTheme } from '../../design/theme';
 import {
@@ -38,12 +38,14 @@ export function AccountPanel({
   me,
   busy,
   perform,
+  checkUsername,
   recovery,
   dismissRecovery,
 }: {
   me: Profile;
   busy: boolean;
   perform: Perform;
+  checkUsername?: CheckUsername;
   recovery: string;
   dismissRecovery: () => void;
 }) {
@@ -79,7 +81,7 @@ export function AccountPanel({
     return (
       <View style={layout.panel}>
         {!!recovery && <RecoveryNotice recovery={recovery} dismissRecovery={dismissRecovery} />}
-        <AuthForm me={me} busy={busy} perform={perform} />
+        <AuthForm me={me} busy={busy} perform={perform} checkUsername={checkUsername} />
       </View>
     );
   }
@@ -98,6 +100,11 @@ export function AccountPanel({
             <Text numberOfLines={1} style={layout.section}>
               {displayName(me.name)}
             </Text>
+            {!!me.username && (
+              <Text numberOfLines={1} style={[layout.small, { color: color.primary, ...strongFace(color, '600') }]}>
+                @{me.username}
+              </Text>
+            )}
             <Text numberOfLines={1} style={layout.small}>
               {me.account.email}
             </Text>

@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { relativeTime } from './model.ts';
+import {
+  nextCategoryTier,
+  resolveCardBadge,
+  resolveCategoryTier,
+} from './badges.ts';
 import { suggestCategoriesForText } from './categorySuggest.ts';
+import {
+  slugifyUsernameBase,
+  USERNAME_CHANGE_COOLDOWN_MS,
+  usernameCooldownRemainingDays,
+  validateUsername,
+} from './username.ts';
 import { applyOptimisticAction, replayOptimisticActions } from '../src/services/optimistic.ts';
 import { applyDeltaReply, mergeBootstrapState, mergePartialData } from '../src/services/stateMerge.ts';
 
@@ -226,4 +237,70 @@ test('stateMerge applies delta updates, preserves paginated posts on bootstrap r
   });
   assert.deepEqual(hydrated.posts.map(p => p.id), ['p-fresh', 'p-old']);
   assert.equal(hydrated.people.u1.helpful, 5);
+});
+
+test('username validation, slugification, and 14-day cooldown helpers enforce all rules', () => {
+  assert.deepEqual(validateUsername('  @Alperen_01 '), { ok: true, normalized: 'alperen_01' });
+  assert.deepEqual(validateUsername('a.b'), { ok: true, normalized: 'a.b' });
+  assert.equal(validateUsername('ab').ok, false);
+  assert.equal(validateUsername('a'.repeat(21)).ok, false);
+  assert.equal(validateUsername('_start').ok, false);
+  assert.equal(validateUsername('.start').ok, false);
+  assert.equal(validateUsername('end.').ok, false);
+  assert.equal(validateUsername('two..dots').ok, false);
+  assert.equal(validateUsername('türkçe').ok, false);
+  for (const word of ['admin', 'operator', 'destek', 'support', 'alinirmi', 'mod', 'root', 'api', 'legal', 'help']) {
+    const res = validateUsername(word);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'reserved');
+  }
+  assert.equal(slugifyUsernameBase('Çağrı Şimşek'), 'cagri_simsek');
+  assert.equal(slugifyUsernameBase('admin'), 'admin_uye');
+  assert.equal(slugifyUsernameBase('Ö'), 'ouye');
+
+  const now = 1_700_000_000_000;
+  assert.equal(usernameCooldownRemainingDays(undefined, now), 0);
+  assert.equal(usernameCooldownRemainingDays(now, now), 14);
+  assert.equal(usernameCooldownRemainingDays(now - 13 * 86_400_000 - 1000, now), 1);
+  assert.equal(usernameCooldownRemainingDays(now - USERNAME_CHANGE_COOLDOWN_MS, now), 0);
+});
+
+test('badge tiers and card badge priority resolve cleanly with at most one tag', () => {
+  assert.equal(resolveCategoryTier(2, 3), null);
+  assert.equal(resolveCategoryTier(3, 2), null);
+  assert.equal(resolveCategoryTier(3, 3), 'bronze');
+  assert.equal(resolveCategoryTier(10, 7), 'bronze');
+  assert.equal(resolveCategoryTier(10, 8), 'silver');
+  assert.equal(resolveCategoryTier(25, 19), 'silver');
+  assert.equal(resolveCategoryTier(25, 20), 'gold');
+
+  assert.equal(nextCategoryTier(null)?.tier, 'bronze');
+  assert.equal(nextCategoryTier('bronze')?.tier, 'silver');
+  assert.equal(nextCategoryTier('silver')?.tier, 'gold');
+  assert.equal(nextCategoryTier('gold'), null);
+
+  const member = {
+    categoryBadges: { Elektronik: 'silver' },
+    trustBadges: ['experience', 'pioneer'],
+    featuredBadge: { kind: 'trust', id: 'experience' },
+  };
+  // Priority 1: matching post category overrides featured badge
+  assert.deepEqual(resolveCardBadge(member, 'Elektronik'), {
+    kind: 'category',
+    category: 'Elektronik',
+    tier: 'silver',
+  });
+  // Priority 2: other category falls back to featured trust badge
+  assert.deepEqual(resolveCardBadge(member, 'Ev ve Mutfak'), {
+    kind: 'trust',
+    id: 'experience',
+  });
+  // Stale unearned featured badge returns null
+  assert.equal(
+    resolveCardBadge(
+      { categoryBadges: {}, trustBadges: ['pioneer'], featuredBadge: { kind: 'trust', id: 'price' } },
+      'Ev ve Mutfak',
+    ),
+    null,
+  );
 });

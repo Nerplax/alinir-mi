@@ -1,7 +1,6 @@
 import { useRef, useState, type ComponentRef } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  Award,
   Check,
   Clock3,
   CornerDownRight,
@@ -14,9 +13,11 @@ import {
 import { photoPaths, productKey, type AppState, type Entry, type Post } from '../../../shared/model';
 import type { Perform } from '../../services/connection';
 import { SafetyMenu } from '../account/Legal';
-import { displayName, msg, relativeTime, t } from '../../i18n/locale';
+import { displayName, handleLabel, msg, relativeTime, t } from '../../i18n/locale';
 import { PhotoField, PhotoGallery, type PickedPhoto } from '../../components/PhotoField';
 import { regularFace, strongFace, useTheme, useThemedStyles, type Palette } from '../../design/theme';
+import { resolveCardBadge } from '../../../shared/badges';
+import { BadgePill } from '../../components/BadgePill';
 import { Avatar, Empty, IconButton, ProfileName, ThumbIcon } from '../../components/ui';
 import { tapHaptic } from '../../services/haptics';
 
@@ -102,7 +103,7 @@ function CommentRow({
   const person = props.state.people[entry.authorId];
   const name = displayName(person?.name ?? 'Yeni üye');
   const isOwner = entry.authorId === props.post.authorId;
-  const hasCategoryBadge = !!person?.helpfulBadges?.includes(props.post.category);
+  const cardBadge = resolveCardBadge(person, props.post.category);
   const categoryCount = person?.helpfulByCategory?.[props.post.category]?.answers;
 
   return (
@@ -124,7 +125,7 @@ function CommentRow({
               </View>
               {trigger}
             </View>
-            {(entry.owns || isOwner || hasCategoryBadge || !!categoryCount) && (
+            {(entry.owns || isOwner || cardBadge || !!categoryCount) && (
               <View style={[layout.wrap, { gap: 5 }]}>
                 {isOwner && (
                   <View style={styles.ownerBadge}>
@@ -137,13 +138,8 @@ function CommentRow({
                     <Text style={[styles.signalBadgeText, { color: color.scoreHigh }]}>{t('Ürünü kullanıyor')}</Text>
                   </View>
                 )}
-                {hasCategoryBadge && (
-                  <View style={styles.ownerBadge}>
-                    <Award size={11} color={color.primary} strokeWidth={2.3} />
-                    <Text style={styles.ownerBadgeText}>{t('Faydalı üye')}</Text>
-                  </View>
-                )}
-                {!hasCategoryBadge && !!categoryCount && (
+                {cardBadge && <BadgePill badge={cardBadge} />}
+                {!cardBadge && !!categoryCount && (
                   <Text style={layout.small}>
                     {msg('{0} · Faydalı yanıt {1}', t(props.post.category), categoryCount)}
                   </Text>
@@ -350,7 +346,7 @@ export function CommentComposer({
           <CornerDownRight size={13} color={color.primary} />
           <Text style={[layout.small, layout.flex]}>
             {target
-              ? msg('{0} kullanıcısına yanıt', displayName(state.people[target.authorId]?.name))
+              ? msg('{0} kullanıcısına yanıt', handleLabel(state.people[target.authorId]))
               : t('Yanıtlanacak yorum bulunamadı.')}
           </Text>
           <IconButton compact icon={X} label={t('Yanıtı iptal et')} onPress={discussion.clear} />

@@ -1,7 +1,8 @@
 import { canRespond, participation, productKey, productsOf } from './model.ts';
 import type { AppState, Post } from './model.ts';
+import { CATEGORY_TIERS } from './badges.ts';
 
-export const contributionBadge = { answers: 3, people: 3 };
+export const contributionBadge = { answers: CATEGORY_TIERS[0].answers, people: CATEGORY_TIERS[0].people };
 
 export function advisedOn(post: Post, memberId: string) {
   return Object.hasOwn(post.votes, memberId)

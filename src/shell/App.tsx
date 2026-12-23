@@ -46,7 +46,7 @@ function MobileApp() {
   const styles = useThemedStyles(makeStyles);
   const { width: viewportWidth } = useWindowDimensions();
   const desktopWeb = Platform.OS === 'web' && viewportWidth >= 640;
-  const { welcome, state, error, busy, connect, perform, refresh, readFeed, fetchLinkPreview, fetchSearch, fetchRankings, fetchPost, fetchMember, fetchCollection, fetchProductDetail, clearError, recovery, mediaToken, draftOwner, dismissRecovery } = useConnection();
+  const { welcome, state, error, busy, connect, perform, refresh, readFeed, checkUsername, fetchLinkPreview, fetchSearch, fetchRankings, fetchPost, fetchMember, fetchCollection, fetchProductDetail, clearError, recovery, mediaToken, draftOwner, dismissRecovery } = useConnection();
   useDiagnostics(state?.me);
   const {tab,pages,page,activePost,sharedPage,select,back,open,openPage,openShortlist,openProduct,openMember,
     search,searchSeed,browseCategory,closeSearch,showUpdates,openCreated,editQuestion,removeQuestion}=useAppNavigation({state,busy,recovery,refresh,clearError});
@@ -173,7 +173,7 @@ function MobileApp() {
         <ScrollView style={styles.scroll} contentContainerStyle={[styles.content,styles.authContent]} keyboardShouldPersistTaps="handled">
           <View style={styles.authHero}><Brand large/></View>
           {!!error && <Notice message={error} dismiss={clearError} />}
-          <AccountPanel key={state.me.id} recovery={recovery} dismissRecovery={dismissRecovery} me={state.me} busy={busy} perform={perform} />
+          <AccountPanel key={state.me.id} recovery={recovery} dismissRecovery={dismissRecovery} me={state.me} busy={busy} perform={perform} checkUsername={checkUsername} />
           <LanguageSettings/>
           <LegalLinks />
           <GuestDeletion key={'guest-deletion-'+state.me.id} perform={perform} busy={busy} />
@@ -182,7 +182,7 @@ function MobileApp() {
         <Brand/>
         {!!error && <Notice message={error} dismiss={clearError}/>}
         {recovery && <RecoveryNotice recovery={recovery} dismissRecovery={dismissRecovery}/>}
-        <ProfileEditor key={state.me.id} intro me={state.me} busy={busy} perform={perform}/>
+        <ProfileEditor key={state.me.id} intro me={state.me} busy={busy} perform={perform} checkUsername={checkUsername}/>
       </View> : <>
         <View style={styles.header}>
           {page ? <View style={[layout.row,layout.flex]}>
@@ -296,13 +296,13 @@ function MobileApp() {
           <OwnedProducts standalone state={state} busy={busy} perform={perform} onOpen={open}/>
         </RefreshingScroll>}
         {page?.type==='profileEdit'&&<View style={[layout.flex,styles.content]}>
-          <ProfileEditor me={state.me} busy={busy} perform={perform} onSaved={back}/>
+          <ProfileEditor me={state.me} busy={busy} perform={perform} checkUsername={checkUsername} onSaved={back}/>
         </View>}
         {profilePosts&&<RefreshingScroll key={page?.type} style={styles.scroll} contentContainerStyle={styles.content} {...refreshProps}>
           {!profilePosts.length&&(loadingCollection ? <Loading /> : <Empty message={t(page?.type==='myQuestions'?'Henüz bir soru paylaşmadın.':'Henüz kaydettiğin soru yok.')}/>)}
           {profilePosts.map(post=><QuestionRow key={post.id} post={post} onOpen={open}/>)}
         </RefreshingScroll>}
-        <SettingsScreen route={page?.type} state={state} busy={busy} perform={perform} recovery={recovery} dismissRecovery={dismissRecovery}
+        <SettingsScreen route={page?.type} state={state} busy={busy} perform={perform} checkUsername={checkUsername} recovery={recovery} dismissRecovery={dismissRecovery}
           contentStyle={styles.content} {...refreshProps} openPage={openPage} open={open} openShortlist={openShortlist}/>
         {page?.type === 'updates' && <RefreshingScroll style={styles.scroll} contentContainerStyle={styles.content} {...refreshProps}>
           <Updates state={state} perform={perform} busy={busy} onOpen={open} onFollowed={()=>openPage('followed')} onReports={()=>openPage('reports')}/>

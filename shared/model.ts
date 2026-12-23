@@ -1,4 +1,5 @@
 import { catalog } from './catalog.ts';
+import type { BadgeProgress, CategoryTier, FeaturedBadge, TrustBadgeId } from './badges.ts';
 import type { PriceChecks, PriceInfo } from './priceFreshness.ts';
 
 const originalCriteria = {
@@ -65,6 +66,10 @@ export type DiagnosticDevice = {platform:'android'|'ios'|'web'; system?:string; 
 export type Profile = {
   id: string;
   name: string;
+  username?: string;
+  usernameChangedAt?: number;
+  pioneer?: boolean;
+  featuredBadge?: FeaturedBadge;
   gender?: Gender;
   age?: AgeGroup;
   interests: Category[];
@@ -178,10 +183,16 @@ export type Post = {
 export type GalleryPhoto = { item: ProductRef; image: string; authorId: string };
 export type PublicProfile = {
   name: string;
+  username?: string;
   helpful: number;
   profileVisible?:false;
   helpfulByCategory?: Partial<Record<Category, { answers: number; reactions: number }>>;
   helpfulBadges?: Category[];
+  categoryBadges?: Partial<Record<Category, CategoryTier>>;
+  categoryPeople?: Partial<Record<Category, number>>;
+  trustBadges?: TrustBadgeId[];
+  badgeProgress?: Partial<Record<TrustBadgeId, BadgeProgress>>;
+  featuredBadge?: FeaturedBadge;
   avatar?: string;
   gender?: Gender;
   age?: AgeGroup;
@@ -190,7 +201,7 @@ export type AppState = { photos?: GalleryPhoto[]; posts: Post[]; people: Record<
 type Uploads = { photo?: string; photos?: string[]; removePhoto?: boolean };
 export type QuestionInput = Pick<Post, 'product' | 'category' | 'subcategory' | 'price' | 'priceInfo' | 'question' | 'details' | 'specs' | 'url' | 'image' | 'brand' | 'audience' | 'contender'> & Uploads & { consultationHours?:ConsultationHours; contenderPhoto?: string; contenderPhotos?: string[]; keepPhotos?: string[]; keepContenderPhotos?: string[] };
 export type EntryInput = Pick<Entry, 'text' | 'owns' | 'product' | 'price' | 'url' | 'brand' | 'parentId'> & Uploads;
-export type AccountAction = { type: 'account'; language?: 'tr'|'en'; op: 'register' | 'login' | 'reset' | 'logout' | 'delete' | 'changePassword' | 'googleStart' | 'googleFinish' | 'appleStart' | 'appleFinish' | 'emailVerifyStart' | 'emailVerifyFinish' | 'emailResetStart' | 'emailResetFinish'; email?: string; password?: string; currentPassword?: string; code?: string; name?: string; challenge?: string; redirectUri?: string };
+export type AccountAction = { type: 'account'; language?: 'tr'|'en'; op: 'register' | 'login' | 'reset' | 'logout' | 'delete' | 'changePassword' | 'googleStart' | 'googleFinish' | 'appleStart' | 'appleFinish' | 'emailVerifyStart' | 'emailVerifyFinish' | 'emailResetStart' | 'emailResetFinish'; email?: string; password?: string; currentPassword?: string; code?: string; name?: string; username?: string; challenge?: string; redirectUri?: string };
 export type Action =
   | AccountAction
   | {type:"acceptTerms"; version:string; language:"tr"|"en"}
@@ -226,7 +237,8 @@ export type Action =
   | { type: 'rating'; postId: string; scores: Record<string, number> }
   | { type: 'save'; postId: string }
   | { type: 'decision'; postId: string; decision: Decision }
-  | { type: 'profile'; photo?:string; removePhoto?:boolean; profile: Pick<Profile, 'name' | 'gender' | 'age' | 'interests' | 'shareDemographics'> };
+  | { type: 'featuredBadge'; badge: FeaturedBadge | null }
+  | { type: 'profile'; photo?:string; removePhoto?:boolean; profile: Pick<Profile, 'name' | 'username' | 'gender' | 'age' | 'interests' | 'shareDemographics'> };
 
 export function subcategories(category: Category) {
   return [...catalog[category].flatMap(group => group.items), 'Diğer'];

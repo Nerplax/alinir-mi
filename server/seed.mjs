@@ -5,7 +5,7 @@ export function seedData(now = Date.now()) {
     ['deniz', 'Deniz K.'], ['ece', 'Ece A.'], ['berk', 'Berk S.'], ['nil', 'Nil D.'],
     ['arda', 'Arda Y.'], ['selin', 'Selin T.'], ['mert', 'Mert E.'], ['asli', 'Aslı G.'],
   ];
-  const authors = users.map(([id, name]) => ({ id, name, interests: [], saved: [] }));
+  const authors = users.map(([id, name]) => ({ id, name, username: id, pioneer: true, interests: [], saved: [] }));
   const products = [
     {
       id: 'studio-anc', authorId: 'deniz', product: 'Studio ANC 2', artwork: 'headphones',

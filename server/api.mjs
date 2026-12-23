@@ -16,6 +16,7 @@ import { policyVersion } from '../shared/policy.ts';
 import { isOldPrice } from '../shared/priceFreshness.ts';
 import { modelIndex } from '../shared/products.ts';
 import { filteredModels } from '../shared/recommendations.ts';
+import { validateUsername } from '../shared/username.ts';
 import { accounts, ApiError } from './accounts.mjs';
 import { adminPanel } from './admin.mjs';
 import { supportDiagnostics } from './diagnostics.mjs';
@@ -188,9 +189,56 @@ export function createApi(
       membersReferencingPost: schema.membersReferencingPost,
       membersWithNoticesFrom: schema.membersWithNoticesFrom,
       onFeedChanged: schema.bumpFeedRev,
+      isUsernameAvailable: schema.isUsernameAvailable,
+      allocateUniqueUsername: schema.allocateUniqueUsername,
       mediaStore,
     },
   );
+
+  // Backfill unique initial usernames and alpha/beta pioneer flag for existing registered accounts
+  const betaPioneer = process.env.ALINIR_BETA_PIONEER !== '0';
+  transaction(() => {
+    const registeredRows = database
+      .prepare(
+        `SELECT p.id, p.data, a.email
+         FROM profiles p
+         INNER JOIN accounts a ON a.id = p.id
+         WHERE json_extract(p.data, '$.username') IS NULL
+            OR ($betaPioneer = 1 AND json_extract(p.data, '$.pioneer') IS NULL)`,
+      )
+      .all({ $betaPioneer: betaPioneer ? 1 : 0 });
+    for (const row of registeredRows) {
+      const member = JSON.parse(row.data);
+      let changed = false;
+      if (!member.username) {
+        const base = member.name && member.name !== 'Yeni üye' ? member.name : (row.email?.split('@')[0] || 'uye');
+        member.username = schema.allocateUniqueUsername(base, member.id);
+        changed = true;
+      }
+      if (betaPioneer && member.pioneer === undefined) {
+        member.pioneer = true;
+        changed = true;
+      }
+      if (changed) {
+        updateProfileStmt.run(JSON.stringify(member), member.id);
+        schema.syncProfileIndex(member, { bumpRev: false });
+      }
+    }
+    if (demo) {
+      const demoProfiles = database
+        .prepare("SELECT id, data FROM profiles WHERE json_extract(data, '$.username') IS NULL")
+        .all();
+      const seedIds = new Set(seedData().authors.map(a => a.id));
+      for (const row of demoProfiles) {
+        if (!seedIds.has(row.id)) continue;
+        const member = JSON.parse(row.data);
+        member.username = schema.allocateUniqueUsername(member.name || member.id, member.id);
+        if (betaPioneer && member.pioneer === undefined) member.pioneer = true;
+        updateProfileStmt.run(JSON.stringify(member), member.id);
+        schema.syncProfileIndex(member, { bumpRev: false });
+      }
+    }
+  });
   queries = createQueries({ database, safety, authStore, demo, requireAccount, schema });
   const actionLimiter = createActionRateLimiter(rateLimits);
 
@@ -381,6 +429,8 @@ export function createApi(
     };
   }
 
+  const excludedDemoIds = JSON.stringify(demo ? [] : [...demoPhotos.keys()]);
+
   function makeActionContext(deltaMode) {
     return {
       database,
@@ -397,6 +447,7 @@ export function createApi(
       diagnostics,
       mediaStore,
       schema,
+      excludedDemoIds,
       state: me => queries.state(me),
       reply: makeReply(deltaMode),
       entryVisible: (post, entry, excluded) => queries.entryVisible(post, entry, excluded),
@@ -773,6 +824,25 @@ export function createApi(
         } finally {
           photoWorkers--;
         }
+      }
+
+      if (endpoint === '/username-available' && request.method === 'GET') {
+        const me = authStore.identity(auth[1]);
+        const limitCheck = actionLimiter.check(me.id, 'interactive');
+        if (!limitCheck.allowed) {
+          response.setHeader('Retry-After', String(limitCheck.retryAfterSeconds));
+          throw new ApiError('Çok hızlı işlem yapıyorsun. Biraz bekleyip tekrar dene.', 429);
+        }
+        const checked = validateUsername(parsedUrl.searchParams.get('u') ?? '');
+        if (!checked.ok) {
+          return send(200, { available: false, normalized: checked.normalized, reason: checked.message });
+        }
+        const available = schema.isUsernameAvailable(checked.normalized, me.id);
+        return send(200, {
+          available,
+          normalized: checked.normalized,
+          ...(available ? {} : { reason: 'Bu kullanıcı adı zaten alınmış.' }),
+        });
       }
 
       if (endpoint === '/bootstrap' && request.method === 'GET') {

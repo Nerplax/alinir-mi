@@ -12,14 +12,16 @@ import {
   ThumbsUp,
 } from 'lucide-react-native';
 import type { AppState } from '../../../shared/model';
-import { contributionBadge } from '../../../shared/community';
+import { resolveCardBadge } from '../../../shared/badges';
 import type { Perform } from '../../services/connection';
 import { displayName, msg, relativeTime, t } from '../../i18n/locale';
 import { strongFace, useTheme, useThemedStyles, type Palette } from '../../design/theme';
-import { ActionPill, Avatar, Button, CategoryIcon, Empty, IconButton, ProfileName } from '../../components/ui';
+import { ActionPill, Avatar, Button, Empty, IconButton, ProfileName } from '../../components/ui';
+import { BadgePill } from '../../components/BadgePill';
 import { SectionTabs } from '../../components/SectionTabs';
 import { ProfileQuestions } from '../questions/QuestionSummary';
 import { SafetyMenu } from '../account/Legal';
+import { BadgeShowcase } from './BadgeShowcase';
 
 const sections = [
   { label: 'İlanlar', icon: SquarePen },
@@ -62,11 +64,10 @@ export function MemberProfile({
     return <Empty message={t('Bu profil görüntülenemiyor.')} />;
   }
   const name = displayName(person.name);
-  const badges = person.helpfulBadges ?? [];
-  const counts = { İlanlar: posts.length, Yorumlar: comments.length, Rozetler: badges.length };
-  const contributions = Object.entries(person.helpfulByCategory ?? {}).sort(
-    ([, a], [, b]) => b.reactions - a.reactions || b.answers - a.answers,
-  );
+  const earnedBadgeCount =
+    Object.keys(person.categoryBadges ?? {}).length + (person.trustBadges?.length ?? 0);
+  const headerBadge = resolveCardBadge(person);
+  const counts = { İlanlar: posts.length, Yorumlar: comments.length, Rozetler: earnedBadgeCount };
   const savedCount = personal ? state.me.saved.length : 0;
 
   return (
@@ -74,15 +75,25 @@ export function MemberProfile({
       <View style={layout.panel}>
         <View style={layout.row}>
           <Avatar name={name} image={person.avatar} large />
-          <View style={[layout.flex, { gap: 4, paddingStart: 4, minWidth: 0 }]}>
-            <ProfileName person={person} name={name} />
+          <View style={[layout.flex, { gap: 2, paddingStart: 4, minWidth: 0 }]}>
+            <ProfileName showFullName large person={person} name={name} />
+            {!!person.username && (
+              <Text numberOfLines={1} style={styles.handleText}>
+                @{person.username}
+              </Text>
+            )}
+            {headerBadge && (
+              <View style={{ alignSelf: 'flex-start', paddingTop: 2 }}>
+                <BadgePill badge={headerBadge} />
+              </View>
+            )}
             {personal && state.me.account?.email && (
               <Text numberOfLines={1} style={layout.small}>
                 {state.me.account.email}
               </Text>
             )}
             {!personal && (
-              <View style={layout.row}>
+              <View style={[layout.row, { paddingTop: 2 }]}>
                 <ThumbsUp size={13} color={person.helpful > 0 ? color.scoreHigh : color.muted} />
                 <Text style={layout.small}>{msg('{0} faydalı tepki', person.helpful)}</Text>
               </View>
@@ -207,61 +218,7 @@ export function MemberProfile({
       )}
 
       {section === 'Rozetler' && (
-        <>
-          {badges.map(category => (
-            <View key={category} style={[layout.panel, layout.row]}>
-              <View style={[styles.badgeIcon, { backgroundColor: color.scoreHighBg }]}>
-                <CategoryIcon category={category} tone={color.scoreHigh} size={20} />
-              </View>
-              <View style={[layout.flex, { gap: 2 }]}>
-                <Text style={layout.heading}>{t(category)}</Text>
-                <Text style={layout.small}>
-                  {msg('Faydalı üye · {0} yanıt', person.helpfulByCategory?.[category]?.answers ?? 0)}
-                </Text>
-              </View>
-              <Award size={20} color={color.scoreHigh} />
-            </View>
-          ))}
-          {!badges.length && <Empty icon={Award} message={t('Bu üye henüz rozet kazanmadı.')} />}
-          {personal && contributions.length > 0 && (
-            <View style={layout.panel}>
-              <Text style={layout.heading}>{t('Kategoriye göre katkılar')}</Text>
-              <View style={{ gap: 12 }}>
-                {contributions.map(([category, { answers, reactions }]) => {
-                  const earned = badges.includes(category as (typeof badges)[number]);
-                  const ratio = Math.min(1, answers / contributionBadge.answers);
-                  return (
-                    <View key={category} style={{ gap: 6 }}>
-                      <View style={layout.between}>
-                        <Text style={[layout.body, layout.flex]}>{t(category)}</Text>
-                        <Text style={[layout.small, earned && { color: color.scoreHigh, ...strongFace(color) }]}>
-                          {msg('Faydalı yanıt {0} · Tepki {1}', answers, reactions)}
-                        </Text>
-                      </View>
-                      <View style={styles.progressTrack}>
-                        <View
-                          style={{
-                            height: '100%',
-                            width: `${Math.round(ratio * 100)}%`,
-                            borderRadius: 999,
-                            backgroundColor: earned ? color.scoreHigh : color.primary,
-                          }}
-                        />
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-              <Text style={layout.small}>
-                {msg(
-                  'Bir kategoride {0} yanıtın en az {1} farklı kişiden faydalı tepkisi alınca rozet görünür.',
-                  contributionBadge.answers,
-                  contributionBadge.people,
-                )}
-              </Text>
-            </View>
-          )}
-        </>
+        <BadgeShowcase person={person} personal={Boolean(personal)} busy={busy} perform={perform} />
       )}
 
       {!(personal && section === 'İlanlar') && counts[section] > limit && (
@@ -273,6 +230,12 @@ export function MemberProfile({
 
 const makeStyles = (color: Palette) =>
   StyleSheet.create({
+    handleText: {
+      fontSize: 13,
+      lineHeight: 18,
+      color: color.primary,
+      ...strongFace(color, '600'),
+    },
     statsStrip: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -316,18 +279,5 @@ const makeStyles = (color: Palette) =>
       lineHeight: 15,
       color: color.ink,
       ...strongFace(color),
-    },
-    badgeIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: 12,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    progressTrack: {
-      height: 6,
-      borderRadius: 999,
-      backgroundColor: color.scoreTrack,
-      overflow: 'hidden',
     },
   });

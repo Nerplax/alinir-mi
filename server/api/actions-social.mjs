@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { ageGroups, categories, genders } from '../../shared/model.ts';
+import { hasEarnedFeaturedBadge, isValidTrustBadgeId } from '../../shared/badges.ts';
 import { policyVersion } from '../../shared/policy.ts';
 import { modelIndex } from '../../shared/products.ts';
 import { filteredModels, searchKey } from '../../shared/recommendations.ts';
+import { usernameCooldownRemainingDays, validateUsername } from '../../shared/username.ts';
 import { ApiError } from '../accounts.mjs';
 import { cleanText, option, price, searchFilters, url } from './validation.mjs';
 
@@ -59,10 +61,53 @@ export function handleMemberAction(ctx, me, action, uploads) {
     } else diagnostics.submit(me, account, action);
     return reply(me);
   }
+  if (action.type === 'featuredBadge') {
+    const raw = action.badge;
+    if (raw === null) {
+      delete me.featuredBadge;
+    } else if (
+      raw &&
+      typeof raw === 'object' &&
+      ((raw.kind === 'category' && categories.includes(raw.category)) ||
+        (raw.kind === 'trust' && isValidTrustBadgeId(raw.id)))
+    ) {
+      const normalized = raw.kind === 'category' ? { kind: 'category', category: raw.category } : { kind: 'trust', id: raw.id };
+      const selfPublic = ctx.schema.loadPublicPeople([me.id], safety.excluded(me), ctx.excludedDemoIds)[me.id];
+      if (!hasEarnedFeaturedBadge(selfPublic, normalized)) {
+        throw new ApiError('Bu rozeti öne çıkarmak için önce kazanmalısın.', 400);
+      }
+      me.featuredBadge = normalized;
+    } else {
+      throw new ApiError('Geçerli bir rozet seç.');
+    }
+    updateProfile.run(JSON.stringify(me), me.id);
+    ctx.schema.bumpFeedRev();
+    return reply(me, { includeSelfPublic: true });
+  }
   if (action.type === 'profile') {
     const input = action.profile;
     if (!input || !Array.isArray(input.interests) || input.interests.some(item => !categories.includes(item))) {
       throw new ApiError('İlgi alanlarını kontrol et.');
+    }
+    const previousName = me.name;
+    const previousUsername = me.username;
+    if (input.username !== undefined) {
+      const checked = validateUsername(input.username);
+      if (!checked.ok) throw new ApiError(checked.message, 400);
+      if (checked.normalized !== me.username) {
+        const remainingDays = usernameCooldownRemainingDays(me.usernameChangedAt);
+        if (remainingDays > 0) {
+          throw new ApiError(
+            `Kullanıcı adını 14 günde bir değiştirebilirsin. Yeni değişiklik için ${remainingDays} gün kaldı.`,
+            400,
+          );
+        }
+        if (!ctx.schema.isUsernameAvailable(checked.normalized, me.id)) {
+          throw new ApiError('Bu kullanıcı adı zaten alınmış.', 409);
+        }
+        me.username = checked.normalized;
+        me.usernameChangedAt = Date.now();
+      }
     }
     me.avatar = mediaStore.replacePhoto(me.avatar, photo, action.removePhoto === true, 'member:' + me.id, 'avatar');
     me.name = cleanText(input.name, 'Görünen ad', 40, true);
@@ -72,6 +117,7 @@ export function handleMemberAction(ctx, me, action, uploads) {
     if (typeof input.shareDemographics === 'boolean') me.shareDemographics = input.shareDemographics;
     me.onboardingPending = false;
     updateProfile.run(JSON.stringify(me), me.id);
+    if (me.name !== previousName || me.username !== previousUsername) ctx.schema.bumpFeedRev();
     return reply(me, { includeSelfPublic: true });
   }
   return null;

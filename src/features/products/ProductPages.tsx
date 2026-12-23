@@ -22,7 +22,7 @@ import {
 import type { AppState, ProductRef } from '../../../shared/model';
 import { modelScore } from '../../../shared/recommendations';
 import { modelPhotos, type ModelPage } from '../../../shared/products';
-import { displayName, msg, priceLabel, scoreLabel, t } from '../../i18n/locale';
+import { displayName, handleLabel, msg, priceLabel, scoreLabel, t } from '../../i18n/locale';
 import { scoreColors, strongFace, useTheme, useThemedStyles, type Palette } from '../../design/theme';
 import type { Perform } from '../../services/connection';
 import {
@@ -369,7 +369,7 @@ export function ProductPage({
                     onPress={() => onQuestion(r.postId)}
                     style={({ pressed }) => [{ paddingTop: i > 0 ? 8 : 0, gap: 2, opacity: pressed ? 0.65 : 1 }]}
                   >
-                    <Text style={layout.small}>{displayName(state.people[r.authorId]?.name)}</Text>
+                    <Text style={layout.small}>{handleLabel(state.people[r.authorId])}</Text>
                     <Text style={layout.body}>{r.text}</Text>
                   </Pressable>
                 </View>

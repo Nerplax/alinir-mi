@@ -78,6 +78,8 @@ export function msg(key:string,...values:(string|number|undefined)[]) {
   return t(key).replace(/\{(\d+)\}/g,(_,i:string)=>String(values[Number(i)] ?? ''));
 }
 export const displayName = (name?:string)=>name==='Yeni üye'?t('Yeni üye'):name ?? '';
+export const handleLabel = (person?: { name?: string; username?: string }, fallback?: string) =>
+  person?.username ? `@${person.username}` : displayName(person?.name ?? fallback);
 const numbers = {tr:new Intl.NumberFormat('tr-TR',{maximumFractionDigits:2}),en:new Intl.NumberFormat('en-US',{maximumFractionDigits:2})};
 export const priceLabel = (n:number)=>language==='tr' ? numbers.tr.format(n)+' TL' : 'TRY '+numbers.en.format(n);
 export const scoreLabel = (n:number)=>language==='tr' ? n.toFixed(1).replace('.',',') : n.toFixed(1);
@@ -123,6 +125,8 @@ export function systemMessage(value:string) {
   if(language==='tr')return value;
   const validation=/^(.+) alanını kontrol et \(en fazla (\d+) karakter\)\.$/.exec(value);
   if(validation)return 'Check '+t(validation[1])+' (maximum '+validation[2]+' characters).';
+  const usernameWait=/^Kullanıcı adını 14 günde bir değiştirebilirsin\. Yeni değişiklik için (\d+) gün kaldı\.$/.exec(value);
+  if(usernameWait)return `You can change your username once every 14 days. ${usernameWait[1]} days remaining before the next change.`;
   return t(value);
 }
 export function decisionLabel(post?: Post) {

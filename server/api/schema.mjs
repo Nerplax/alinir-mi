@@ -1,6 +1,11 @@
 import { categories, normalize, photoPaths, productKey } from '../../shared/model.ts';
-import { contributionBadge } from '../../shared/community.ts';
+import {
+  hasEarnedFeaturedBadge,
+  resolveCategoryTier,
+  TRUST_BADGE_TARGETS,
+} from '../../shared/badges.ts';
 import { bilingualPath, featureWords } from '../../shared/search.ts';
+import { slugifyUsernameBase, USERNAME_MAX } from '../../shared/username.ts';
 
 export const FEED_TIME_EXPR = "COALESCE(CAST(json_extract(data,'$.createdAt') AS INTEGER),0)";
 export const CONSULTATION_END_EXPR = "json_extract(data,'$.consultation.endsAt')";
@@ -134,10 +139,13 @@ export function createSchema(database) {
     CREATE TABLE IF NOT EXISTS member_public (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
+      username TEXT,
       avatar TEXT,
       gender TEXT,
       age TEXT,
-      shareDemographics INTEGER NOT NULL DEFAULT 0
+      shareDemographics INTEGER NOT NULL DEFAULT 0,
+      pioneer INTEGER NOT NULL DEFAULT 0,
+      featuredBadge TEXT
     );
 
     CREATE TABLE IF NOT EXISTS member_gallery (
@@ -158,10 +166,23 @@ export function createSchema(database) {
       parentId TEXT,
       parentAuthorId TEXT,
       supporterId TEXT NOT NULL,
+      isAlternative INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (postId, entryId, supporterId)
     );
     CREATE INDEX IF NOT EXISTS entry_helpful_author ON entry_helpful_index(authorId, category);
     CREATE INDEX IF NOT EXISTS entry_helpful_post ON entry_helpful_index(postId);
+
+    CREATE TABLE IF NOT EXISTS member_badge_signals (
+      memberId TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      signalKey TEXT NOT NULL,
+      postId TEXT NOT NULL,
+      entryId TEXT NOT NULL DEFAULT '',
+      postAuthorId TEXT NOT NULL,
+      PRIMARY KEY (memberId, kind, signalKey, postId)
+    );
+    CREATE INDEX IF NOT EXISTS member_badge_signals_member ON member_badge_signals(memberId, kind);
+    CREATE INDEX IF NOT EXISTS member_badge_signals_post ON member_badge_signals(postId);
 
     CREATE TABLE IF NOT EXISTS member_post_activity (
       memberId TEXT NOT NULL,
@@ -194,6 +215,7 @@ export function createSchema(database) {
       DELETE FROM member_public WHERE id = OLD.id;
       DELETE FROM member_gallery WHERE authorId = OLD.id;
       DELETE FROM member_post_activity WHERE memberId = OLD.id;
+      DELETE FROM member_badge_signals WHERE memberId = OLD.id;
       DELETE FROM member_revisions WHERE memberId = OLD.id;
       DELETE FROM media_uploads WHERE ownerId = OLD.id;
     END;
@@ -203,6 +225,27 @@ export function createSchema(database) {
   const mediaCols = database.prepare('PRAGMA table_info(media)').all();
   if (!mediaCols.some(col => col.name === 'storageKey')) {
     database.exec('ALTER TABLE media ADD COLUMN storageKey TEXT');
+  }
+
+  // Safe migration: unique username, pioneer flag, and featuredBadge columns on member_public
+  const memberPublicCols = database.prepare('PRAGMA table_info(member_public)').all();
+  if (!memberPublicCols.some(col => col.name === 'username')) {
+    database.exec('ALTER TABLE member_public ADD COLUMN username TEXT');
+  }
+  if (!memberPublicCols.some(col => col.name === 'pioneer')) {
+    database.exec('ALTER TABLE member_public ADD COLUMN pioneer INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!memberPublicCols.some(col => col.name === 'featuredBadge')) {
+    database.exec('ALTER TABLE member_public ADD COLUMN featuredBadge TEXT');
+  }
+  database.exec(
+    'CREATE UNIQUE INDEX IF NOT EXISTS member_public_username ON member_public(LOWER(username)) WHERE username IS NOT NULL',
+  );
+
+  // Safe migration: isAlternative flag on entry_helpful_index
+  const helpfulCols = database.prepare('PRAGMA table_info(entry_helpful_index)').all();
+  if (!helpfulCols.some(col => col.name === 'isAlternative')) {
+    database.exec('ALTER TABLE entry_helpful_index ADD COLUMN isAlternative INTEGER NOT NULL DEFAULT 0');
   }
 
   const upsertIndex = database.prepare(`
@@ -229,8 +272,14 @@ export function createSchema(database) {
   const clearPostHelpful = database.prepare('DELETE FROM entry_helpful_index WHERE postId = ?');
   const addPostHelpful = database.prepare(`
     INSERT OR IGNORE INTO entry_helpful_index
-      (postId, entryId, category, postAuthorId, authorId, parentId, parentAuthorId, supporterId)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      (postId, entryId, category, postAuthorId, authorId, parentId, parentAuthorId, supporterId, isAlternative)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const clearPostBadgeSignals = database.prepare('DELETE FROM member_badge_signals WHERE postId = ?');
+  const addPostBadgeSignal = database.prepare(`
+    INSERT OR IGNORE INTO member_badge_signals
+      (memberId, kind, signalKey, postId, entryId, postAuthorId)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
   const clearPostActivity = database.prepare('DELETE FROM member_post_activity WHERE postId = ?');
   const addPostActivity = database.prepare('INSERT OR IGNORE INTO member_post_activity (memberId, postId) VALUES (?, ?)');
@@ -252,15 +301,21 @@ export function createSchema(database) {
   const clearSearchFlag = database.prepare('DELETE FROM profile_searches WHERE memberId = ?');
   const addSearchFlag = database.prepare('INSERT OR IGNORE INTO profile_searches (memberId) VALUES (?)');
   const upsertPublic = database.prepare(`
-    INSERT INTO member_public (id, name, avatar, gender, age, shareDemographics)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO member_public (id, name, username, avatar, gender, age, shareDemographics, pioneer, featuredBadge)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
+      username = excluded.username,
       avatar = excluded.avatar,
       gender = excluded.gender,
       age = excluded.age,
-      shareDemographics = excluded.shareDemographics
+      shareDemographics = excluded.shareDemographics,
+      pioneer = excluded.pioneer,
+      featuredBadge = excluded.featuredBadge
   `);
+  const queryUsernameOwner = database.prepare(
+    'SELECT id FROM member_public WHERE username IS NOT NULL AND LOWER(username) = LOWER(?) LIMIT 1',
+  );
   const clearGallery = database.prepare('DELETE FROM member_gallery WHERE authorId = ?');
   const addGallery = database.prepare(
     'INSERT OR REPLACE INTO member_gallery (authorId, productKey, image, data) VALUES (?, ?, ?, ?)',
@@ -296,13 +351,15 @@ export function createSchema(database) {
   `);
 
   const queryPublicByIds = database.prepare(`
-    SELECT id, name, avatar, gender, age, shareDemographics
+    SELECT id, name, username, avatar, gender, age, shareDemographics, pioneer, featuredBadge
     FROM member_public
     WHERE id IN (SELECT value FROM json_each(?))
   `);
-  const queryAllPublic = database.prepare('SELECT id, name, avatar, gender, age, shareDemographics FROM member_public');
+  const queryAllPublic = database.prepare(
+    'SELECT id, name, username, avatar, gender, age, shareDemographics, pioneer, featuredBadge FROM member_public',
+  );
   const queryHelpfulForAuthors = database.prepare(`
-    SELECT eh.authorId, eh.category, eh.postId, eh.entryId, eh.supporterId
+    SELECT eh.authorId, eh.category, eh.postId, eh.entryId, eh.supporterId, eh.isAlternative
     FROM entry_helpful_index eh
     INNER JOIN member_public sup ON sup.id = eh.supporterId
     WHERE eh.authorId IN (SELECT value FROM json_each($ids))
@@ -319,6 +376,17 @@ export function createSchema(database) {
           SELECT 1 FROM hidden_content hc WHERE hc.post = eh.postId AND hc.entry = eh.parentId
         )
       ))
+  `);
+  const queryBadgeSignalsForMembers = database.prepare(`
+    SELECT bs.memberId, bs.kind, bs.signalKey
+    FROM member_badge_signals bs
+    WHERE bs.memberId IN (SELECT value FROM json_each($ids))
+      AND bs.postAuthorId NOT IN (SELECT value FROM json_each($excluded))
+      AND bs.postId NOT IN (SELECT value FROM json_each($demoIds))
+      AND NOT EXISTS (
+        SELECT 1 FROM hidden_content hc
+        WHERE hc.post = bs.postId AND (hc.entry = '' OR (bs.entryId != '' AND hc.entry = bs.entryId))
+      )
   `);
   const queryGalleryByKeys = database.prepare(`
     SELECT authorId, data
@@ -354,10 +422,13 @@ export function createSchema(database) {
     upsertPublic.run(
       id,
       member.name ?? 'Yeni üye',
+      member.username ?? null,
       member.avatar ?? null,
       member.gender ?? null,
       member.age ?? null,
       member.shareDemographics === true ? 1 : 0,
+      member.pioneer === true ? 1 : 0,
+      member.featuredBadge ? JSON.stringify(member.featuredBadge) : null,
     );
     clearFollows.run(id);
     for (const postId of member.following ?? []) {
@@ -466,6 +537,7 @@ export function createSchema(database) {
     for (const entry of post.entries ?? []) {
       if (!entry.helpful?.length) continue;
       const parent = entry.parentId ? entriesById.get(entry.parentId) : undefined;
+      const isAlternative = entry.product ? 1 : 0;
       for (const supporterId of entry.helpful) {
         if (!supporterId || supporterId === entry.authorId) continue;
         addPostHelpful.run(
@@ -477,8 +549,63 @@ export function createSchema(database) {
           entry.parentId ?? null,
           parent?.authorId ?? null,
           supporterId,
+          isAlternative,
         );
       }
+    }
+
+    // Sync trust-badge signals in O(K) indexed table (experience, chosen alternative, price verify, early helper)
+    clearPostBadgeSignals.run(post.id);
+    if (post.monthReview || (typeof post.experience === 'string' && post.experience.trim().length > 0)) {
+      addPostBadgeSignal.run(post.authorId, 'experience', post.id, post.id, '', post.authorId);
+    }
+    if (post.decision?.kind === 'alternative' && post.decision.entryId) {
+      const chosen = entriesById.get(post.decision.entryId);
+      if (chosen?.product && chosen.authorId && chosen.authorId !== post.authorId) {
+        addPostBadgeSignal.run(
+          chosen.authorId,
+          'chosen_alt',
+          `${post.id}:${chosen.id}`,
+          post.id,
+          chosen.id,
+          post.authorId,
+        );
+      }
+    }
+    const priceItems = [
+      { item: post, key: primaryKey },
+      ...(post.contender && contenderKey ? [{ item: post.contender, key: contenderKey }] : []),
+    ];
+    for (const { item, key } of priceItems) {
+      for (const verifierId of Object.keys(item.priceVerifiers ?? {})) {
+        if (!verifierId || verifierId === post.authorId) continue;
+        addPostBadgeSignal.run(verifierId, 'price_verify', key, post.id, '', post.authorId);
+      }
+    }
+    // First 3 unique non-author advisers (by earliest vote / ballot / entry timestamp) earn early_help credit
+    const earliestByAdviser = new Map();
+    const recordAdviser = (memberId, at, entryId = '') => {
+      if (!memberId || memberId === post.authorId) return;
+      const ts = Number.isFinite(at) ? at : post.createdAt;
+      const existing = earliestByAdviser.get(memberId);
+      if (!existing) {
+        earliestByAdviser.set(memberId, { at: ts, entryId });
+      } else {
+        const nextEntry = existing.entryId === '' || entryId === '' ? '' : ts < existing.at ? entryId : existing.entryId;
+        earliestByAdviser.set(memberId, { at: Math.min(existing.at, ts), entryId: nextEntry });
+      }
+    };
+    for (const [id, vote] of Object.entries(post.votes ?? {})) recordAdviser(id, vote?.at, '');
+    for (const round of post.rounds ?? []) {
+      for (const [id, vote] of Object.entries(round.votes ?? {})) recordAdviser(id, vote?.at, '');
+    }
+    for (const [id, ballot] of Object.entries(post.ballots ?? {})) recordAdviser(id, ballot?.at, '');
+    for (const entry of post.entries ?? []) recordAdviser(entry.authorId, entry.createdAt ?? post.createdAt, entry.id);
+    const earlyAdvisers = [...earliestByAdviser.entries()]
+      .sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1))
+      .slice(0, 3);
+    for (const [adviserId, info] of earlyAdvisers) {
+      addPostBadgeSignal.run(adviserId, 'early_help', post.id, post.id, info.entryId, post.authorId);
     }
 
     // Track every member who interacted with this post so login/delete never full-scans posts
@@ -507,7 +634,30 @@ export function createSchema(database) {
     deleteIndex.run(postId);
     deleteFts.run(postId);
     clearPostHelpful.run(postId);
+    clearPostBadgeSignals.run(postId);
     clearPostActivity.run(postId);
+  }
+
+  function findUsernameOwner(normalized) {
+    if (!normalized) return null;
+    return queryUsernameOwner.get(normalized)?.id ?? null;
+  }
+
+  function isUsernameAvailable(normalized, excludeMemberId = null) {
+    const owner = findUsernameOwner(normalized);
+    return !owner || owner === excludeMemberId;
+  }
+
+  function allocateUniqueUsername(baseName, excludeMemberId = null) {
+    const base = slugifyUsernameBase(baseName);
+    if (isUsernameAvailable(base, excludeMemberId)) return base;
+    for (let suffix = 2; suffix < 10_000; suffix++) {
+      const suffixText = String(suffix);
+      const candidate = `${base.slice(0, USERNAME_MAX - suffixText.length)}${suffixText}`;
+      if (isUsernameAvailable(candidate, excludeMemberId)) return candidate;
+    }
+    const fallback = `${base.slice(0, 12)}_${Math.floor(10000 + Math.random() * 89999)}`;
+    return fallback.slice(0, USERNAME_MAX);
   }
 
   function loadPublicPeople(ids, excluded, demoIdsJson = '[]') {
@@ -524,11 +674,22 @@ export function createSchema(database) {
 
     const people = {};
     const visibleIds = [];
+    const rowMeta = new Map();
     for (const row of rows) {
       const visible = !excludedSet.has(row.id);
-      if (visible) visibleIds.push(row.id);
+      if (visible) {
+        visibleIds.push(row.id);
+        let parsedFeatured;
+        if (row.featuredBadge) {
+          try {
+            parsedFeatured = JSON.parse(row.featuredBadge);
+          } catch {}
+        }
+        rowMeta.set(row.id, { pioneer: row.pioneer === 1, featuredBadge: parsedFeatured });
+      }
       people[row.id] = {
         name: row.name,
+        ...(visible && row.username ? { username: row.username } : {}),
         helpful: 0,
         avatar: visible ? (row.avatar ?? undefined) : undefined,
         ...(!visible && { profileVisible: false }),
@@ -542,9 +703,11 @@ export function createSchema(database) {
     }
 
     if (visibleIds.length) {
+      const idsJson = JSON.stringify(visibleIds);
+      const excludedJson = JSON.stringify([...excludedSet]);
       const helpfulRows = queryHelpfulForAuthors.all({
-        $ids: JSON.stringify(visibleIds),
-        $excluded: JSON.stringify([...excludedSet]),
+        $ids: idsJson,
+        $excluded: excludedJson,
         $demoIds: demoIdsJson,
       });
 
@@ -554,33 +717,134 @@ export function createSchema(database) {
         const key = `${row.authorId}\0${row.category}\0${row.postId}\0${row.entryId}`;
         let entry = byEntry.get(key);
         if (!entry) {
-          entry = { authorId: row.authorId, category: row.category, supporters: new Set() };
+          entry = {
+            authorId: row.authorId,
+            category: row.category,
+            isAlternative: row.isAlternative === 1,
+            supporters: new Set(),
+          };
           byEntry.set(key, entry);
         }
         entry.supporters.add(row.supporterId);
       }
 
-      const badgeVotes = new Map();
+      const categoryCredits = new Map();
+      const helpfulAltCounts = new Map();
       for (const entry of byEntry.values()) {
         const author = people[entry.authorId];
         const reactions = entry.supporters.size;
         if (!author || !reactions) continue;
         author.helpful += reactions;
+        if (entry.isAlternative) {
+          helpfulAltCounts.set(entry.authorId, (helpfulAltCounts.get(entry.authorId) ?? 0) + 1);
+        }
         if (!categories.includes(entry.category)) continue;
         author.helpfulByCategory ??= {};
         const totals = (author.helpfulByCategory[entry.category] ??= { answers: 0, reactions: 0 });
         totals.answers++;
         totals.reactions += reactions;
-        if (author.helpfulBadges?.includes(entry.category)) continue;
-        const bKey = JSON.stringify([entry.authorId, entry.category]);
-        const credit = badgeVotes.get(bKey) ?? { answers: 0, people: new Set() };
+        const cKey = `${entry.authorId}\0${entry.category}`;
+        const credit = categoryCredits.get(cKey) ?? {
+          authorId: entry.authorId,
+          category: entry.category,
+          answers: 0,
+          people: new Set(),
+        };
         credit.answers++;
         for (const id of entry.supporters) credit.people.add(id);
-        if (credit.answers >= contributionBadge.answers && credit.people.size >= contributionBadge.people) {
-          (author.helpfulBadges ??= []).push(entry.category);
-          badgeVotes.delete(bKey);
-        } else {
-          badgeVotes.set(bKey, credit);
+        categoryCredits.set(cKey, credit);
+      }
+
+      for (const credit of categoryCredits.values()) {
+        const author = people[credit.authorId];
+        if (!author) continue;
+        const distinctPeople = credit.people.size;
+        author.categoryPeople ??= {};
+        author.categoryPeople[credit.category] = distinctPeople;
+        const tier = resolveCategoryTier(credit.answers, distinctPeople);
+        if (tier) {
+          (author.helpfulBadges ??= []).push(credit.category);
+          author.categoryBadges ??= {};
+          author.categoryBadges[credit.category] = tier;
+        }
+      }
+
+      const signalRows = queryBadgeSignalsForMembers.all({
+        $ids: idsJson,
+        $excluded: excludedJson,
+        $demoIds: demoIdsJson,
+      });
+      const signalsByMember = new Map();
+      for (const row of signalRows) {
+        let bucket = signalsByMember.get(row.memberId);
+        if (!bucket) {
+          bucket = {
+            experience: new Set(),
+            chosen_alt: new Set(),
+            price_verify: new Set(),
+            early_help: new Set(),
+          };
+          signalsByMember.set(row.memberId, bucket);
+        }
+        bucket[row.kind]?.add(row.signalKey);
+      }
+
+      for (const memberId of visibleIds) {
+        const author = people[memberId];
+        const meta = rowMeta.get(memberId);
+        const sig = signalsByMember.get(memberId);
+        const expCount = sig?.experience.size ?? 0;
+        const chosenAltCount = sig?.chosen_alt.size ?? 0;
+        const helpfulAltCount = helpfulAltCounts.get(memberId) ?? 0;
+        const priceCount = sig?.price_verify.size ?? 0;
+        const helperCount = sig?.early_help.size ?? 0;
+        const pioneerEarned = Boolean(meta?.pioneer);
+
+        const expEarned = expCount >= TRUST_BADGE_TARGETS.experience;
+        const altEarned = chosenAltCount >= 1 || helpfulAltCount >= TRUST_BADGE_TARGETS.alternative;
+        const priceEarned = priceCount >= TRUST_BADGE_TARGETS.price;
+        const helperEarned = helperCount >= TRUST_BADGE_TARGETS.helper;
+
+        author.badgeProgress = {
+          experience: {
+            current: Math.min(expCount, TRUST_BADGE_TARGETS.experience),
+            target: TRUST_BADGE_TARGETS.experience,
+            earned: expEarned,
+          },
+          alternative: {
+            current: altEarned
+              ? TRUST_BADGE_TARGETS.alternative
+              : Math.min(helpfulAltCount, TRUST_BADGE_TARGETS.alternative),
+            target: TRUST_BADGE_TARGETS.alternative,
+            earned: altEarned,
+          },
+          price: {
+            current: Math.min(priceCount, TRUST_BADGE_TARGETS.price),
+            target: TRUST_BADGE_TARGETS.price,
+            earned: priceEarned,
+          },
+          helper: {
+            current: Math.min(helperCount, TRUST_BADGE_TARGETS.helper),
+            target: TRUST_BADGE_TARGETS.helper,
+            earned: helperEarned,
+          },
+          pioneer: {
+            current: pioneerEarned ? 1 : 0,
+            target: TRUST_BADGE_TARGETS.pioneer,
+            earned: pioneerEarned,
+          },
+        };
+
+        const trustBadges = [];
+        if (expEarned) trustBadges.push('experience');
+        if (altEarned) trustBadges.push('alternative');
+        if (priceEarned) trustBadges.push('price');
+        if (helperEarned) trustBadges.push('helper');
+        if (pioneerEarned) trustBadges.push('pioneer');
+        if (trustBadges.length) author.trustBadges = trustBadges;
+
+        if (meta?.featuredBadge && hasEarnedFeaturedBadge(author, meta.featuredBadge)) {
+          author.featuredBadge = meta.featuredBadge;
         }
       }
     }
@@ -608,13 +872,14 @@ export function createSchema(database) {
   function ensureIndexCurrent(transaction) {
     const postCount = database.prepare('SELECT COUNT(*) AS count FROM posts').get().count;
     const indexCount = database.prepare('SELECT COUNT(*) AS count FROM post_index').get().count;
-    const scaleMarker = database.prepare("SELECT 1 FROM metadata WHERE key = 'scale-index-v2'").get();
+    const scaleMarker = database.prepare("SELECT 1 FROM metadata WHERE key = 'scale-index-v4'").get();
     if (!scaleMarker || postCount !== indexCount) {
       transaction(() => {
         database.exec(`
           DELETE FROM post_index;
           DELETE FROM posts_fts;
           DELETE FROM entry_helpful_index;
+          DELETE FROM member_badge_signals;
           DELETE FROM member_post_activity;
           DELETE FROM profile_follows;
           DELETE FROM profile_saved;
@@ -634,6 +899,8 @@ export function createSchema(database) {
         database.prepare("INSERT OR IGNORE INTO metadata VALUES ('post-index-v1')").run();
         database.prepare("INSERT OR IGNORE INTO metadata VALUES ('profile-index-v1')").run();
         database.prepare("INSERT OR IGNORE INTO metadata VALUES ('scale-index-v2')").run();
+        database.prepare("INSERT OR IGNORE INTO metadata VALUES ('scale-index-v3')").run();
+        database.prepare("INSERT OR IGNORE INTO metadata VALUES ('scale-index-v4')").run();
       });
     }
   }
@@ -656,6 +923,9 @@ export function createSchema(database) {
     membersReferencingPost,
     membersWithNoticesFrom,
     postsTouchedBy,
+    findUsernameOwner,
+    isUsernameAvailable,
+    allocateUniqueUsername,
     loadPublicPeople,
     loadGalleryPhotos,
     bumpFeedRev,

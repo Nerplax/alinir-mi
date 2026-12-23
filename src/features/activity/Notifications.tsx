@@ -15,7 +15,7 @@ import {
 } from '../../components/ui';
 import { useToast } from '../../components/Toast';
 import { strongFace, useTheme, useThemedStyles, type Palette } from '../../design/theme';
-import { dateLabel, decisionLabel, displayName, msg, notification, relativeTime, t } from '../../i18n/locale';
+import { dateLabel, decisionLabel, displayName, handleLabel, msg, notification, relativeTime, t } from '../../i18n/locale';
 import type { Perform } from '../../services/connection';
 import { reportReason } from '../account/Legal';
 import { ProductNavigation } from '../products/ProductNavigation';
@@ -119,7 +119,7 @@ export function Updates({
                 const Icon = isPrice ? Tag : isDecision ? CircleCheck : isConsultation ? Timer : n.entryId ? MessageCircle : Bell;
                 const badgeBg = isPrice || isDecision ? color.buyBg : isConsultation ? color.goldBg : color.primarySoft;
                 const badgeInk = isPrice || isDecision ? color.buy : isConsultation ? color.gold : color.primary;
-                const meta = [person && displayName(person.name), n.createdAt && relativeTime(n.createdAt)]
+                const meta = [person && handleLabel(person), n.createdAt && relativeTime(n.createdAt)]
                   .filter(Boolean)
                   .join(' · ');
                 const label = [!n.read ? msg('Yeni · {0}', title) : title, meta].filter(Boolean).join(' · ');

@@ -1,4 +1,5 @@
 import { photoPaths, productKey } from '../shared/model.ts';
+import { validateUsername } from '../shared/username.ts';
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { OAuth2Client } from 'google-auth-library';
@@ -369,6 +370,10 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
             : 'Bu e-posta zaten kayıtlı. İlk kullandığın yöntemle giriş yap.');
           db.prepare('INSERT INTO accounts(id,email,google) VALUES(?,?,?)').run(target, flow.email, flow.sub);
           me.name = me.name === 'Yeni üye' ? flow.name : me.name;
+          if (!me.username && hooks.allocateUniqueUsername) {
+            me.username = hooks.allocateUniqueUsername(me.name !== 'Yeni üye' ? me.name : flow.email.split('@')[0], target);
+          }
+          if (process.env.ALINIR_BETA_PIONEER !== '0') me.pioneer = true;
           me.onboardingPending = true;
           save(me);
           db.prepare('DELETE FROM sessions WHERE owner=?').run(me.id);
@@ -416,6 +421,10 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
         db.prepare('INSERT INTO apple_accounts(subject,owner,grant) VALUES(?,?,?)').run(subject, me.id, verified.grant);
         const name = typeof action.name === 'string' ? action.name.trim().slice(0, 40) : '';
         if (name && me.name === 'Yeni üye') me.name = name;
+        if (!me.username && hooks.allocateUniqueUsername) {
+          me.username = hooks.allocateUniqueUsername(me.name !== 'Yeni üye' ? me.name : email.split('@')[0], me.id);
+        }
+        if (process.env.ALINIR_BETA_PIONEER !== '0') me.pioneer = true;
         me.onboardingPending = true;
         save(me);
         return rotate(me);
@@ -435,12 +444,22 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
     if (action.op === 'register') {
       const name = typeof action.name === 'string' ? action.name.trim() : '';
       if (!name || name.length > 40) throw new ApiError('Görünen ad 1–40 karakter olmalı.');
+      const hasExplicitUsername = action.username !== undefined && String(action.username).trim() !== '';
+      let chosenUsername;
+      if (hasExplicitUsername) {
+        const checked = validateUsername(action.username);
+        if (!checked.ok) throw new ApiError(checked.message, 400);
+        chosenUsername = checked.normalized;
+      }
       const salt = secret(16),
         code = recovery(),
         hash = await passwordHash(action.password, salt);
       return transaction(() => {
         identity(token);
         if (findEmail(email) || account(me.id)) throw new ApiError('Bu e-posta zaten kullanılıyor.', 409);
+        if (chosenUsername && hooks.isUsernameAvailable && !hooks.isUsernameAvailable(chosenUsername, me.id)) {
+          throw new ApiError('Bu kullanıcı adı zaten alınmış.', 409);
+        }
         db.prepare('INSERT INTO accounts(id,email,salt,hash,recovery) VALUES(?,?,?,?,?)').run(
           me.id,
           email,
@@ -450,6 +469,13 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
         );
         const latest = profile(me.id);
         latest.name = name;
+        if (chosenUsername) {
+          latest.username = chosenUsername;
+          latest.usernameChangedAt = Date.now();
+        } else if (!latest.username && hooks.allocateUniqueUsername) {
+          latest.username = hooks.allocateUniqueUsername(name || email.split('@')[0], me.id);
+        }
+        if (process.env.ALINIR_BETA_PIONEER !== '0') latest.pioneer = true;
         latest.onboardingPending = true;
         save(latest);
         return rotate(latest, { recovery: code });

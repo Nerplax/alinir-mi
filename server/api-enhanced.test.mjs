@@ -2231,3 +2231,438 @@ test('offsiteSettings selects virtual-host style for Railway storageapi buckets 
     true,
   );
 });
+
+test('Username system: registration, /username-available, migration, 14-day cooldown, and deletion release', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'alinir-username-'));
+  const dbPath = join(dir, 'app.sqlite');
+
+  async function boot() {
+    const server = createApi(dbPath, { demo: false, requireAccount: true });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    async function api(path, { method = 'GET', token, body, headers = {} } = {}) {
+      const res = await fetch(baseUrl + path, {
+        method,
+        headers: {
+          ...(token && { Authorization: `Bearer ${token}` }),
+          ...(body !== undefined && { 'Content-Type': 'application/json' }),
+          ...headers,
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      const text = await res.text();
+      return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : undefined };
+    }
+    async function createGuest() {
+      const sess = await api('/session', { method: 'POST' });
+      const token = sess.body.token;
+      await api('/action', {
+        method: 'POST',
+        token,
+        body: { type: 'acceptTerms', version: policyVersion, language: 'tr' },
+      });
+      return { token };
+    }
+    return {
+      api,
+      createGuest,
+      close: () => new Promise(resolve => server.close(resolve)),
+    };
+  }
+
+  let env = await boot();
+  try {
+    // 1. Guest can check /username-available before registering
+    const guest = await env.createGuest();
+    const checkReserved = await env.api('/username-available?u=admin', { token: guest.token });
+    assert.equal(checkReserved.status, 200);
+    assert.equal(checkReserved.body.available, false);
+    assert.match(checkReserved.body.reason, /ayrılmış/);
+
+    const checkFree = await env.api('/username-available?u=@Alperen.01', { token: guest.token });
+    assert.equal(checkFree.status, 200);
+    assert.equal(checkFree.body.available, true);
+    assert.equal(checkFree.body.normalized, 'alperen.01');
+
+    // 2. Register with explicit username
+    const regA = await env.api('/action', {
+      method: 'POST',
+      token: guest.token,
+      body: {
+        type: 'account',
+        op: 'register',
+        name: 'Alperen Leblebici',
+        username: 'Alperen.01',
+        email: 'alp@example.test',
+        password: 'password123',
+      },
+    });
+    assert.equal(regA.status, 200);
+    const tokenA = regA.body.token;
+    const idA = regA.body.state.me.id;
+    assert.equal(regA.body.state.me.username, 'alperen.01');
+    assert.equal(regA.body.state.people[idA].username, 'alperen.01');
+    assert.ok(regA.body.state.me.usernameChangedAt > 0);
+
+    // Owner still sees own username as available, while another session sees it taken
+    const ownCheck = await env.api('/username-available?u=alperen.01', { token: tokenA });
+    assert.equal(ownCheck.body.available, true);
+
+    const guestB = await env.createGuest();
+    const takenCheck = await env.api('/username-available?u=ALPEREN.01', { token: guestB.token });
+    assert.equal(takenCheck.body.available, false);
+    assert.match(takenCheck.body.reason, /alınmış/);
+
+    // Duplicate registration fails with 409
+    const dupReg = await env.api('/action', {
+      method: 'POST',
+      token: guestB.token,
+      body: {
+        type: 'account',
+        op: 'register',
+        name: 'Another User',
+        username: 'ALPEREN.01',
+        email: 'other@example.test',
+        password: 'password123',
+      },
+    });
+    assert.equal(dupReg.status, 409);
+
+    // Explicit username registration activates 14-day cooldown immediately
+    const earlyChange = await env.api('/action', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        type: 'profile',
+        profile: { name: 'Alperen L.', username: 'alperen_new', interests: [] },
+      },
+    });
+    assert.equal(earlyChange.status, 400);
+    assert.match(earlyChange.body.message, /14 günde bir/);
+
+    // Editing name without changing username succeeds even during cooldown
+    const nameOnly = await env.api('/action', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        type: 'profile',
+        profile: { name: 'Alperen L.', username: 'alperen.01', interests: ['Elektronik'] },
+      },
+    });
+    assert.equal(nameOnly.status, 200);
+    assert.equal(nameOnly.body.state.me.name, 'Alperen L.');
+    assert.equal(nameOnly.body.state.me.username, 'alperen.01');
+
+    // 3. Auto-assigned username (legacy/OAuth flow) allows FIRST change without 14-day lock
+    const regB = await env.api('/action', {
+      method: 'POST',
+      token: guestB.token,
+      body: {
+        type: 'account',
+        op: 'register',
+        name: 'Çağrı Şimşek',
+        email: 'cagri@example.test',
+        password: 'password123',
+      },
+    });
+    assert.equal(regB.status, 200);
+    const tokenB = regB.body.token;
+    const idB = regB.body.state.me.id;
+    assert.equal(regB.body.state.me.username, 'cagri_simsek');
+    assert.equal(regB.body.state.me.usernameChangedAt, undefined);
+
+    const firstCustom = await env.api('/action', {
+      method: 'POST',
+      token: tokenB,
+      body: {
+        type: 'profile',
+        profile: { name: 'Çağrı Şimşek', username: 'cagri.dev', interests: [] },
+      },
+    });
+    assert.equal(firstCustom.status, 200);
+    assert.equal(firstCustom.body.state.me.username, 'cagri.dev');
+    assert.ok(firstCustom.body.state.me.usernameChangedAt > 0);
+
+    // Second change right after first custom choice is blocked for 14 days
+    const secondCustom = await env.api('/action', {
+      method: 'POST',
+      token: tokenB,
+      body: {
+        type: 'profile',
+        profile: { name: 'Çağrı Şimşek', username: 'cagri_2', interests: [] },
+      },
+    });
+    assert.equal(secondCustom.status, 400);
+    assert.match(secondCustom.body.message, /14 günde bir/);
+
+    // 4. Simulate legacy registered user without username + cooldown expiry across restart
+    await env.close();
+    const rawDb = new DatabaseSync(dbPath);
+    const rowA = JSON.parse(rawDb.prepare('SELECT data FROM profiles WHERE id = ?').get(idA).data);
+    rowA.usernameChangedAt = Date.now() - 15 * 86_400_000;
+    rawDb.prepare('UPDATE profiles SET data = ? WHERE id = ?').run(JSON.stringify(rowA), idA);
+    // Strip username from user B to test startup migration
+    const rowB = JSON.parse(rawDb.prepare('SELECT data FROM profiles WHERE id = ?').get(idB).data);
+    delete rowB.username;
+    delete rowB.usernameChangedAt;
+    rawDb.prepare('UPDATE profiles SET data = ? WHERE id = ?').run(JSON.stringify(rowB), idB);
+    rawDb.prepare('UPDATE member_public SET username = NULL WHERE id = ?').run(idB);
+    rawDb.close();
+
+    env = await boot();
+    // Migrated user B got a unique initial slug and can change it freely
+    const memberB = await env.api(`/members/${idB}`, { token: tokenA });
+    assert.equal(memberB.status, 200);
+    assert.equal(memberB.body.person.username, 'cagri_simsek');
+
+    // User A (past 14 days) can now change username, freeing alperen.01
+    const afterCooldown = await env.api('/action', {
+      method: 'POST',
+      token: tokenA,
+      body: {
+        type: 'profile',
+        profile: { name: 'Alperen L.', username: 'alperen_tr', interests: ['Elektronik'] },
+      },
+    });
+    assert.equal(afterCooldown.status, 200);
+    assert.equal(afterCooldown.body.state.me.username, 'alperen_tr');
+
+    // User B can claim the freed alperen.01
+    const claimFreed = await env.api('/action', {
+      method: 'POST',
+      token: tokenB,
+      body: {
+        type: 'profile',
+        profile: { name: 'Çağrı Şimşek', username: 'alperen.01', interests: [] },
+      },
+    });
+    assert.equal(claimFreed.status, 200);
+    assert.equal(claimFreed.body.state.me.username, 'alperen.01');
+
+    // Deleting user A releases alperen_tr in SQLite unique index
+    const deleted = await env.api('/action', {
+      method: 'POST',
+      token: tokenA,
+      body: { type: 'account', op: 'delete', code: 'SİL' },
+    });
+    assert.equal(deleted.status, 200);
+    const freedCheck = await env.api('/username-available?u=alperen_tr', { token: tokenB });
+    assert.equal(freedCheck.body.available, true);
+  } finally {
+    await env.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Badge system: tiered category expertise, 5 trust badges, featured showcase, and index consistency', async () => {
+  const env = await startServer();
+  try {
+    const alice = await env.registerUser('AliceBadge', 'alice-badge@example.test');
+    const bob = await env.registerUser('BobBadge', 'bob-badge@example.test');
+    const voters = [];
+    for (let i = 1; i <= 8; i++) {
+      voters.push(await env.registerUser(`Voter${i}`, `voter${i}-badge@example.test`));
+    }
+
+    // 1. Pioneer badge is granted to alpha/beta registered members
+    const initialBob = await env.api(`/members/${bob.id}`, { token: bob.token });
+    assert.equal(initialBob.status, 200);
+    assert.ok(initialBob.body.person.trustBadges?.includes('pioneer'));
+    assert.equal(initialBob.body.person.badgeProgress.pioneer.earned, true);
+    assert.equal(initialBob.body.person.badgeProgress.experience.current, 0);
+    assert.equal(initialBob.body.person.badgeProgress.price.current, 0);
+
+    // Reject featuring an unearned badge
+    const badFeature = await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      body: { type: 'featuredBadge', badge: { kind: 'trust', id: 'price' } },
+    });
+    assert.equal(badFeature.status, 400);
+
+    // 2. Real Reviewer (experience): decision + experience note unlocks 'experience'
+    const expQ = await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      body: {
+        type: 'question',
+        question: {
+          product: 'ExpHeadphone',
+          brand: 'BrandX',
+          category: 'Elektronik',
+          subcategory: 'Kulaklık',
+          price: 3000,
+          question: 'Alınır mı?',
+          details: '',
+          specs: '',
+          audience: {},
+        },
+      },
+    });
+    const expPostId = expQ.body.createdId;
+    await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      body: { type: 'decision', postId: expPostId, decision: { kind: 'bought' } },
+    });
+    const expRes = await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      headers: { 'X-Alinir-Mode': 'delta' },
+      body: { type: 'experience', postId: expPostId, text: 'Bir haftadır kullanıyorum, pil harika.' },
+    });
+    assert.equal(expRes.status, 200);
+    assert.ok(expRes.body.people[bob.id].trustBadges.includes('experience'));
+    assert.equal(expRes.body.people[bob.id].badgeProgress.experience.earned, true);
+
+    // Feature 'experience' badge
+    const featuredRes = await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      headers: { 'X-Alinir-Mode': 'delta' },
+      body: { type: 'featuredBadge', badge: { kind: 'trust', id: 'experience' } },
+    });
+    assert.equal(featuredRes.status, 200);
+    assert.deepEqual(featuredRes.body.people[bob.id].featuredBadge, { kind: 'trust', id: 'experience' });
+
+    // Deleting the experience post revokes 'experience' and automatically hides stale featuredBadge
+    await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      body: { type: 'deleteQuestion', postId: expPostId },
+    });
+    const afterDel = await env.api(`/members/${bob.id}`, { token: alice.token });
+    assert.equal(afterDel.body.person.badgeProgress.experience.earned, false);
+    assert.equal(afterDel.body.person.featuredBadge, undefined);
+
+    // 3. Price Detective (price) + Decision Ally (helper) + Alternative Hunter (alternative) across 5 distinct products
+    const postIds = [];
+    for (let i = 1; i <= 5; i++) {
+      const q = await env.api('/action', {
+        method: 'POST',
+        token: alice.token,
+        body: {
+          type: 'question',
+          question: {
+            product: `Model-${i}`,
+            brand: `Brand-${i}`,
+            category: 'Elektronik',
+            subcategory: 'Telefon',
+            price: 10000 + i * 500,
+            question: `Model-${i} alınır mı?`,
+            details: '',
+            specs: '',
+            audience: {},
+          },
+        },
+      });
+      const pid = q.body.createdId;
+      postIds.push(pid);
+      const quote = JSON.stringify([10000 + i * 500, '', '']);
+      const cp = await env.api('/action', {
+        method: 'POST',
+        token: bob.token,
+        body: { type: 'confirmPrice', postId: pid, round: 0, side: 'first', quote, enabled: true },
+      });
+      assert.equal(cp.status, 200);
+      // Bob votes early (1st voter) on all 5 questions -> unlocks 'helper'
+      await env.api('/action', {
+        method: 'POST',
+        token: bob.token,
+        body: { type: 'vote', postId: pid, choice: 'buy', round: 0 },
+      });
+    }
+
+    // Bob proposes an alternative on post 1 and Alice picks it as decision -> unlocks 'alternative'
+    const altEntry = await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      body: {
+        type: 'entry',
+        postId: postIds[0],
+        entry: { text: 'Bunun yerine daha iyi pil var.', owns: true, product: 'AltPro', brand: 'AltBrand', price: 9500 },
+      },
+    });
+    const altId = altEntry.body.state.posts.find(p => p.id === postIds[0]).entries[0].id;
+    await env.api('/action', {
+      method: 'POST',
+      token: alice.token,
+      body: { type: 'decision', postId: postIds[0], decision: { kind: 'alternative', entryId: altId } },
+    });
+
+    const bobBadges = await env.api(`/members/${bob.id}`, { token: alice.token });
+    assert.equal(bobBadges.body.person.badgeProgress.price.current, 5);
+    assert.equal(bobBadges.body.person.badgeProgress.price.earned, true);
+    assert.equal(bobBadges.body.person.badgeProgress.helper.current, 5);
+    assert.equal(bobBadges.body.person.badgeProgress.helper.earned, true);
+    assert.equal(bobBadges.body.person.badgeProgress.alternative.earned, true);
+    assert.ok(bobBadges.body.person.trustBadges.includes('price'));
+    assert.ok(bobBadges.body.person.trustBadges.includes('helper'));
+    assert.ok(bobBadges.body.person.trustBadges.includes('alternative'));
+
+    // 4. Tiered Category Expertise: 3 replies/3 people -> bronze, 10 replies/8 people -> silver
+    const replyRefs = [];
+    for (let i = 0; i < 10; i++) {
+      const targetPostId = postIds[i % postIds.length];
+      const r = await env.api('/action', {
+        method: 'POST',
+        token: bob.token,
+        headers: { 'X-Alinir-Mode': 'delta' },
+        body: {
+          type: 'entry',
+          postId: targetPostId,
+          entry: { text: `Elektronik inceleme notu ${i + 1}`, owns: true },
+        },
+      });
+      const createdEntry = r.body.post.entries.at(-1);
+      replyRefs.push({ postId: targetPostId, entryId: createdEntry.id });
+    }
+    // Give 3 replies helpful reactions from 3 distinct voters -> bronze
+    for (let i = 0; i < 3; i++) {
+      await env.api('/action', {
+        method: 'POST',
+        token: voters[i].token,
+        body: { type: 'helpful', postId: replyRefs[i].postId, entryId: replyRefs[i].entryId },
+      });
+    }
+    const bronzeView = await env.api(`/members/${bob.id}`, { token: alice.token });
+    assert.equal(bronzeView.body.person.categoryBadges.Elektronik, 'bronze');
+    assert.deepEqual(bronzeView.body.person.helpfulBadges, ['Elektronik']);
+    assert.equal(bronzeView.body.person.categoryPeople.Elektronik, 3);
+
+    // Give remaining 7 replies helpful reactions across 8 total distinct voters -> upgrades to silver
+    for (let i = 3; i < 10; i++) {
+      const voter = voters[i % 8];
+      await env.api('/action', {
+        method: 'POST',
+        token: voter.token,
+        body: { type: 'helpful', postId: replyRefs[i].postId, entryId: replyRefs[i].entryId },
+      });
+    }
+    const silverView = await env.api(`/members/${bob.id}`, { token: alice.token });
+    assert.equal(silverView.body.person.categoryBadges.Elektronik, 'silver');
+    assert.equal(silverView.body.person.categoryPeople.Elektronik, 8);
+
+    // Featuring category badge works and can be cleared with null
+    const featCat = await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      body: { type: 'featuredBadge', badge: { kind: 'category', category: 'Elektronik' } },
+    });
+    assert.equal(featCat.status, 200);
+    assert.deepEqual(featCat.body.state.people[bob.id].featuredBadge, {
+      kind: 'category',
+      category: 'Elektronik',
+    });
+
+    const clearFeat = await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      body: { type: 'featuredBadge', badge: null },
+    });
+    assert.equal(clearFeat.status, 200);
+    assert.equal(clearFeat.body.state.people[bob.id].featuredBadge, undefined);
+  } finally {
+    await env.close();
+  }
+});

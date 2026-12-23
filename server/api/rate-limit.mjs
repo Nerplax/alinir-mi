@@ -23,6 +23,7 @@ const INTERACTIVE_ACTIONS = new Set([
   'priceCheck',
   'shortlist',
   'priceWatch',
+  'featuredBadge',
 ]);
 
 const REPORT_ACTIONS = new Set(['report', 'bugReport']);

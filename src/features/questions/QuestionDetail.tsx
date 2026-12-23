@@ -6,11 +6,13 @@ import { useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
 import { Linking, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import {
-  Award, Bookmark, Check, CircleCheck, Ellipsis, ExternalLink, Pencil, Plus, Send, Sparkles, Star, Trash2, SlidersHorizontal,
+  Bookmark, Check, CircleCheck, Ellipsis, ExternalLink, Pencil, Plus, Send, Sparkles, Star, Trash2, SlidersHorizontal,
 } from 'lucide-react-native';
 import { canRespond, criteria, photoPaths, productTitle, ratingSummaryOf, validPrice } from '../../../shared/model';
+import { resolveCardBadge } from '../../../shared/badges';
 import type { AppState, Decision, Entry, Post } from '../../../shared/model';
 import type { Perform } from '../../services/connection';
+import { BadgePill } from '../../components/BadgePill';
 import { ActionPill, Avatar, Button, CategoryIcon, Empty, Field, IconButton, LinkButton, Notice, Pill, PostTypeBadge, ProductImage, ProfileName } from '../../components/ui';
 import { RatingMeterRow, RatingSummaryHeader, ScoreScalePicker } from '../../components/FeatureRatings';
 import { useToast } from '../../components/Toast';
@@ -34,6 +36,7 @@ function AlternativeCard({ entry, state, post, busy, perform }: Props & { entry:
   const styles = useThemedStyles(makeStyles);
   const person = state.people[entry.authorId];
   const categoryContribution = person.helpfulByCategory?.[post.category];
+  const cardBadge = resolveCardBadge(person, post.category);
   const isOwner = entry.authorId === post.authorId;
   const priceDiff = entry.price !== undefined ? entry.price - post.price : undefined;
   const cheaper = priceDiff !== undefined && priceDiff < 0;
@@ -97,7 +100,7 @@ function AlternativeCard({ entry, state, post, busy, perform }: Props & { entry:
         </View>
       </View>
 
-      {(entry.owns || isOwner || person.helpfulBadges?.includes(post.category)) && (
+      {(entry.owns || isOwner || cardBadge) && (
         <View style={[layout.wrap, { gap: 6 }]}>
           {entry.owns && (
             <View style={[styles.diffBadge, { backgroundColor: color.scoreHighBg }]}>
@@ -106,12 +109,7 @@ function AlternativeCard({ entry, state, post, busy, perform }: Props & { entry:
             </View>
           )}
           {isOwner && <Pill>{t('Soru sahibi')}</Pill>}
-          {person.helpfulBadges?.includes(post.category) && (
-            <View style={[styles.diffBadge, { backgroundColor: color.tint }]}>
-              <Award size={11} color={color.primary} />
-              <Text style={[styles.diffText, { color: color.ink }]}>{t('Faydalı üye')}</Text>
-            </View>
-          )}
+          {cardBadge && <BadgePill badge={cardBadge} />}
         </View>
       )}
 
