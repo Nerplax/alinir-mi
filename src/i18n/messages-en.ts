@@ -1072,5 +1072,19 @@ export const english: Readonly<Record<string, string>> = {
   "Kategori uzmanlığı seviyeleri": "Category expertise tiers",
   "{0} faydalı yanıt · {1}+ kişi": "{0} helpful replies · {1}+ people",
   "Bu rozeti öne çıkarmak için önce kazanmalısın.": "Earn this badge before featuring it.",
-  "Geçerli bir rozet seç.": "Choose a valid badge."
+  "Geçerli bir rozet seç.": "Choose a valid badge.",
+  "Devam etmek için giriş yap": "Sign in to continue",
+  "Soru sormak ve topluluktan fikir almak için giriş yap veya hesap aç.": "Sign in or create an account to ask questions and get community feedback.",
+  "Profilini, rozetlerini ve takiplerini görmek için giriş yap veya hesap aç.": "Sign in or create an account to view your profile, badges, and follows.",
+  "Yanıt ve fiyat düştüğünde haber verelim mi?": "Get notified on replies and price drops?",
+  "Takip ettiğin soruya yeni yorum geldiğinde veya ürün hedef fiyata indiğinde telefonuna bildirim gönderelim.": "We’ll notify your phone when a followed question gets a reply or a product hits your target price.",
+  "Bildirimleri aç": "Enable notifications",
+  "Şimdi değil": "Not now",
+  "Çok fazla başarısız deneme oldu. 15 dakika sonra tekrar dene.": "Too many failed attempts. Please try again in 15 minutes.",
+  "Bu uç artık kullanılmıyor. Lütfen uygulamayı güncelle.": "This endpoint is no longer supported. Please update the app.",
+  "Paylaşım spam veya reklam filtresine takıldı. Yalnızca gerçek ürün deneyimi paylaşabilirsin.": "This post triggered the spam filter. Please share genuine product experiences only.",
+  "Paylaşım topluluk kurallarına aykırı ifadeler içeriyor. Lütfen dilini düzenle.": "This post contains language that violates community guidelines. Please revise it.",
+  "Paylaşım aşırı karakter tekrarı içeriyor. Lütfen metni düzenle.": "This post contains excessive repeated characters. Please revise your text.",
+  "Tek bir paylaşımda en fazla 3 bağlantı yer alabilir.": "A single post can contain at most 3 links.",
+  "Aynı içeriği arka arkaya paylaşamazsın. Biraz bekleyip tekrar dene.": "You can’t post the same content repeatedly. Please wait a moment and try again."
 };

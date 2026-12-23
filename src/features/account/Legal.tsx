@@ -140,11 +140,11 @@ export function Welcome({ accept, busy }: { accept: () => void; busy: boolean })
         <SectionTitle icon={ShieldCheck}>{en ? 'Before you start' : 'Başlamadan önce'}</SectionTitle>
         <Text style={layout.muted}>
           {en
-            ? 'The Türkiye beta is for people aged 18 and over. Signed-in members can see your questions, comments and photos. Continuing records your acceptance of the terms and community guidelines.'
-            : 'Türkiye betası 18 yaş ve üzeri üyeler içindir. Soru, yorum ve fotoğraflarını giriş yapan üyeler görebilir. Devam ettiğinde sözleşme ve topluluk kurallarını kabul ettiğin kaydedilir.'}
+            ? 'The Türkiye beta is for people aged 18 and over. After accepting the terms you can browse the feed right away; sign in whenever you want to ask, vote or comment.'
+            : 'Türkiye betası 18 yaş ve üzeri üyeler içindir. Koşulları onayladıktan sonra akışı hemen gezebilir; soru sormak, oy vermek veya yorum yazmak istediğinde giriş yapabilirsin.'}
         </Text>
         <Button
-          title={en ? 'Accept terms and continue' : 'Koşulları kabul et ve devam et'}
+          title={en ? 'Accept terms and explore' : 'Koşulları kabul et ve keşfet'}
           icon={ArrowRight}
           onPress={accept}
           disabled={busy}

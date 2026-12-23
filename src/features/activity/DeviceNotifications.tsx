@@ -1,12 +1,15 @@
 import Constants, {ExecutionEnvironment} from 'expo-constants';
+import * as SecureStore from 'expo-secure-store';
 import {useEffect, useRef, useState} from 'react';
-import {Platform, Switch, Text, View} from 'react-native';
-import {BellRing, Check} from 'lucide-react-native';
+import {Platform, Pressable, Switch, Text, View} from 'react-native';
+import {BellRing, Check, X} from 'lucide-react-native';
 import type {AppState} from '../../../shared/model';
 import type {Perform} from '../../services/connection';
 import {currentLanguage,t} from '../../i18n/locale';
 import {useTheme} from '../../design/theme';
 import { Button, Notice, SettingsGroup, SettingsInsetDivider, SettingsSectionLabel } from '../../components/ui';
+
+const PUSH_PROMPT_DISMISSED_KEY = 'alinir-mi.push-prompt-dismissed';
 
 type Notifications=typeof import('expo-notifications');
 const channel='community';
@@ -153,6 +156,95 @@ export function DeviceNotifications({me,perform}:{me:AppState['me'];perform:Perf
           onPress={() => void tryNotification()}
         />
       )}
+      {!!error && <Notice message={error} />}
+    </View>
+  );
+}
+
+export function PushPromptBanner({ me, perform }: { me: AppState['me']; perform: Perform }) {
+  const { layout, color } = useTheme();
+  const [dismissed, setDismissed] = useState(true);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState('');
+  const alreadyEnabled = Boolean(
+    me.pushPreferences?.price || me.pushPreferences?.comment || me.pushPreferences?.consultation,
+  );
+  const available = standalone && !!projectId && me.pushReady === true && !!me.account && !alreadyEnabled;
+
+  useEffect(() => {
+    if (!available) return;
+    let active = true;
+    void SecureStore.getItemAsync(PUSH_PROMPT_DISMISSED_KEY)
+      .then(val => {
+        if (active) setDismissed(val === '1');
+      })
+      .catch(() => {
+        if (active) setDismissed(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [available]);
+
+  if (!available || dismissed) return null;
+
+  function dismiss() {
+    setDismissed(true);
+    void SecureStore.setItemAsync(PUSH_PROMPT_DISMISSED_KEY, '1').catch(() => {});
+  }
+
+  async function enableAll() {
+    if (working) return;
+    setWorking(true);
+    setError('');
+    try {
+      const api = await notifications();
+      if (!(await enablePermission(api))) {
+        setError('Telefon ayarlarından bildirim iznini aç.');
+        return;
+      }
+      const token = (await api.getExpoPushTokenAsync({ projectId })).data;
+      const result = await perform({
+        type: 'pushDevice',
+        token,
+        price: true,
+        comment: true,
+        consultation: true,
+        language: currentLanguage(),
+      });
+      if (result) setDismissed(true);
+      else setError('Bildirim tercihleri kaydedilemedi.');
+    } catch {
+      setError('Bildirim tercihleri kaydedilemedi.');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return (
+    <View style={[layout.panel, { backgroundColor: color.tint, borderColor: color.lineStrong, gap: 10 }]}>
+      <View style={layout.between}>
+        <View style={[layout.row, layout.flex]}>
+          <BellRing size={17} color={color.primary} strokeWidth={2.1} />
+          <Text style={[layout.heading, layout.flex]}>{t('Yanıt ve fiyat düştüğünde haber verelim mi?')}</Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('Kapat')}
+          hitSlop={8}
+          onPress={dismiss}
+          style={({ pressed }) => [pressed && { opacity: 0.6 }]}
+        >
+          <X size={16} color={color.muted} />
+        </Pressable>
+      </View>
+      <Text style={layout.small}>
+        {t('Takip ettiğin soruya yeni yorum geldiğinde veya ürün hedef fiyata indiğinde telefonuna bildirim gönderelim.')}
+      </Text>
+      <View style={layout.wrap}>
+        <Button title={t('Bildirimleri aç')} icon={BellRing} disabled={working} onPress={() => void enableAll()} />
+        <Button kind="secondary" title={t('Şimdi değil')} disabled={working} onPress={dismiss} />
+      </View>
       {!!error && <Notice message={error} />}
     </View>
   );

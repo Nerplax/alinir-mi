@@ -42,7 +42,7 @@ function FeedCard({ post, state, onOpen, perform, busy }: {
 }) {
   const { color, layout } = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const person = state.people[post.authorId];
+  const person = state.people[post.authorId] ?? { name: 'Yeni üye', helpful: 0 };
   const saved = state.me.saved.includes(post.id);
   const votes = voteTotals(post);
   const hasMedia = photoPaths(post).length > 0 || !!post.artwork;

@@ -243,6 +243,11 @@ function FeedView({ state, busy, perform, onOpen, error, onProfile, onAsk, onHel
   const KindIcon = postKind === 'poll' ? Scale : postKind === 'comparison' ? ArrowLeftRight : SlidersHorizontal;
   const kindButtonLabel = postKind === 'poll' ? 'Al / Alma' : postKind === 'comparison' ? 'Karşılaştırma' : 'Tür';
 
+  const pagerExtraData = useMemo(
+    () => ({ active, busy, me: state.me, people: state.people }),
+    [active, busy, state.me, state.people],
+  );
+
   const nativeRefreshControl =
     Platform.OS === 'web' ? undefined : (
       <RefreshControl
@@ -406,7 +411,7 @@ function FeedView({ state, busy, perform, onOpen, error, onProfile, onAsk, onHel
             <FlatList
               ref={pager}
               data={posts}
-              extraData={{ active, busy, state }}
+              extraData={pagerExtraData}
               keyExtractor={item => item.id}
               getItemLayout={(_, i) => ({ length: height, offset: height * i, index: i })}
               refreshControl={nativeRefreshControl}

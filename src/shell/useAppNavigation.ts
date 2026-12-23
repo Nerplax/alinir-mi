@@ -37,7 +37,8 @@ export function useAppNavigation({state,busy,recovery,refresh,clearError}:{
     return () => { active=false; subscription.remove(); };
   },[]);
   useEffect(() => {
-    if (!pendingShare || busy || !state?.me.account || state.me.onboardingPending || state.me.terms?.version!==policyVersion) return;
+    const canRead = Boolean(state?.me.account || state?.me.guestBrowseReady);
+    if (!pendingShare || busy || !canRead || state?.me.onboardingPending || state?.me.terms?.version!==policyVersion) return;
     setTab('feed');
     setSearch(false);
     setPages([{type:'question',id:pendingShare,shared:true}]);

@@ -14,7 +14,7 @@ import {
   validateUsername,
 } from './username.ts';
 import { applyOptimisticAction, replayOptimisticActions } from '../src/services/optimistic.ts';
-import { applyDeltaReply, mergeBootstrapState, mergePartialData } from '../src/services/stateMerge.ts';
+import { applyDeltaReply, mergeBootstrapState, mergePartialData, mergePosts } from '../src/services/stateMerge.ts';
 
 test('suggestCategoriesForText infers Turkish and English products with brand hints', () => {
   const cases = [
@@ -303,4 +303,24 @@ test('badge tiers and card badge priority resolve cleanly with at most one tag',
     ),
     null,
   );
+});
+
+test('mergePosts bounds client cache to 240 posts while pinning authored, saved, and followed items', () => {
+  const me = { id: 'me', saved: ['old-saved'], following: ['old-followed'], notices: [] };
+  const posts = [
+    { id: 'old-authored', authorId: 'me', createdAt: 1 },
+    { id: 'old-saved', authorId: 'other', createdAt: 2 },
+    { id: 'old-followed', authorId: 'other', createdAt: 3 },
+  ];
+  for (let i = 0; i < 280; i++) {
+    posts.push({ id: `p-${i}`, authorId: 'other', createdAt: 100 + i });
+  }
+  const merged = mergePosts([], posts, undefined, me);
+  assert.equal(merged.length, 240);
+  const ids = new Set(merged.map(p => p.id));
+  assert.equal(ids.has('old-authored'), true);
+  assert.equal(ids.has('old-saved'), true);
+  assert.equal(ids.has('old-followed'), true);
+  assert.equal(ids.has('p-279'), true);
+  assert.equal(ids.has('p-0'), false);
 });

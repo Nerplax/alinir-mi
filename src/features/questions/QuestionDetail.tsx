@@ -28,13 +28,16 @@ import { PriceFreshness } from './PriceFreshness';
 import { ShareQuestion } from './ShareQuestion';
 import { CommentComposer, CommentList, CommentReactions, useCommentTarget } from './Comments';
 import { RefreshingScroll } from '../../components/RefreshingScroll';
+import { PushPromptBanner } from '../activity/DeviceNotifications';
+
+const FALLBACK_PERSON = { name: 'Yeni üye', helpful: 0 } as const;
 
 type Props = { post: Post; state: AppState; busy: boolean; perform: Perform };
 
 function AlternativeCard({ entry, state, post, busy, perform }: Props & { entry: Entry }) {
   const { color, layout } = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const person = state.people[entry.authorId];
+  const person = state.people[entry.authorId] ?? FALLBACK_PERSON;
   const categoryContribution = person.helpfulByCategory?.[post.category];
   const cardBadge = resolveCardBadge(person, post.category);
   const isOwner = entry.authorId === post.authorId;
@@ -344,7 +347,7 @@ export function Detail({ onProfile, onEdit, onDeleted, featuredEntry, refreshing
   const discussion=useCommentTarget();
   const scroll=useRef<ComponentRef<typeof ScrollView>>(null);
   const jumped=useRef<string>(undefined);
-  const person = state.people[post.authorId];
+  const person = state.people[post.authorId] ?? FALLBACK_PERSON;
   const allowed = canRespond(post, state.me);
   const saved = state.me.saved.includes(post.id);
   const rules = audienceLabels(post.audience);
@@ -375,7 +378,7 @@ export function Detail({ onProfile, onEdit, onDeleted, featuredEntry, refreshing
         <IconButton compact tone="gold" filled label={saved ? t('Kaydı kaldır') : t('Soruyu kaydet')} icon={Bookmark} active={saved} disabled={busy}
           onPress={() => {
             void perform({ type: 'save', postId: post.id });
-            toast(t(saved ? 'Kayıt kaldırıldı.' : 'Soru kaydedildi.'));
+            if (state.me.account) toast(t(saved ? 'Kayıt kaldırıldı.' : 'Soru kaydedildi.'));
           }} />
         {owner ? (
           <IconButton compact label={t('Soru işlemleri')} icon={Ellipsis} onPress={()=>setMenu('actions')}/>
@@ -431,6 +434,9 @@ export function Detail({ onProfile, onEdit, onDeleted, featuredEntry, refreshing
         <Button title={t("Profil ayarlarına git")} kind="secondary" onPress={onProfile} />
       </>}
     </View>
+    {(owner || state.me.following?.includes(post.id)) && (
+      <PushPromptBanner me={state.me} perform={perform} />
+    )}
     <PriceHistory {...props} />
     {menu && <Sheet title={t(menu==='delete'?'Soruyu sil':'Soru işlemleri')} close={()=>setMenu(undefined)}>
       {menu==='actions' ? <>

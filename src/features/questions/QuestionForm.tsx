@@ -782,6 +782,9 @@ export function QuestionForm({
       </View>
 
       {!!error && <Notice message={error} dismiss={() => setError('')} />}
+      {!error && !!productError && (
+        <Text style={[layout.small, { textAlign: 'center' }]}>{t(productError)}</Text>
+      )}
       <Button
         title={busy || submitting ? t('Kaydediliyor…') : t(existing ? 'Değişiklikleri kaydet' : 'Soruyu paylaş')}
         icon={existing ? Check : Send}

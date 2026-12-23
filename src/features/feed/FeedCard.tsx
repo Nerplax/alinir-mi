@@ -1,4 +1,4 @@
-import { useContext, useRef, useState, type ComponentRef } from 'react';
+import { memo, useContext, useRef, useState, type ComponentRef } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import {
   ArrowDown,
@@ -30,18 +30,7 @@ import { ProductNavigation } from '../products/ProductNavigation';
 import { Poll } from '../questions/Polls';
 import { ShareQuestion } from '../questions/ShareQuestion';
 
-export function FeedCard({
-  post,
-  height,
-  state,
-  perform,
-  busy,
-  onOpen,
-  onComments,
-  selected,
-  onPrevious,
-  onNext,
-}: {
+type FeedCardProps = {
   state: AppState;
   perform: Perform;
   busy: boolean;
@@ -52,7 +41,20 @@ export function FeedCard({
   selected: boolean;
   onPrevious?: () => void;
   onNext?: () => void;
-}) {
+};
+
+export const FeedCard = memo(function FeedCard({
+  post,
+  height,
+  state,
+  perform,
+  busy,
+  onOpen,
+  onComments,
+  selected,
+  onPrevious,
+  onNext,
+}: FeedCardProps) {
   const { color, layout } = useTheme();
   const toast = useToast();
   const styles = useThemedStyles(makeStyles);
@@ -117,7 +119,7 @@ export function FeedCard({
             disabled={busy}
             onPress={() => {
               void perform({ type: 'save', postId: post.id });
-              toast(t(saved ? 'Kayıt kaldırıldı.' : 'Soru kaydedildi.'));
+              if (me.account) toast(t(saved ? 'Kayıt kaldırıldı.' : 'Soru kaydedildi.'));
             }}
           />
           <ShareQuestion
@@ -131,7 +133,7 @@ export function FeedCard({
                   disabled={busy}
                   onPress={() => {
                     void perform({ type: 'follow', postId: post.id, enabled: !following });
-                    toast(t(following ? 'Soru takibi bırakıldı.' : 'Soru takip ediliyor.'));
+                    if (me.account) toast(t(following ? 'Soru takibi bırakıldı.' : 'Soru takip ediliyor.'));
                     close();
                   }}
                 />
@@ -411,7 +413,30 @@ export function FeedCard({
       )}
     </View>
   );
-}
+}, (prev, next) => {
+  if (
+    prev.post !== next.post ||
+    prev.height !== next.height ||
+    prev.selected !== next.selected ||
+    prev.busy !== next.busy ||
+    Boolean(prev.onPrevious) !== Boolean(next.onPrevious) ||
+    Boolean(prev.onNext) !== Boolean(next.onNext)
+  ) {
+    return false;
+  }
+  const prevAuthor = prev.state.people[prev.post.authorId];
+  const nextAuthor = next.state.people[next.post.authorId];
+  if (prevAuthor !== nextAuthor) return false;
+  if (prev.state.me.id !== next.state.me.id) return false;
+  if (prev.state.me.saved.includes(prev.post.id) !== next.state.me.saved.includes(next.post.id)) return false;
+  if ((prev.state.me.following?.includes(prev.post.id) === true) !== (next.state.me.following?.includes(next.post.id) === true)) {
+    return false;
+  }
+  if (prev.state.me.gender !== next.state.me.gender || prev.state.me.age !== next.state.me.age) return false;
+  if (prev.state.me.interests !== next.state.me.interests) return false;
+  if (prev.state.me.watches !== next.state.me.watches) return false;
+  return true;
+});
 
 const makeStyles = (color: Palette) =>
   StyleSheet.create({

@@ -10,7 +10,29 @@ export type DeltaReplyPayload = {
   photos?: GalleryPhoto[];
 };
 
-export function mergePosts(existing: Post[], incoming: Post[], deletedId?: string): Post[] {
+const MAX_CACHED_POSTS = 240;
+
+export function prunePosts(posts: Post[], me?: Profile): Post[] {
+  if (posts.length <= MAX_CACHED_POSTS) return posts;
+  const pinned = new Set<string>([
+    ...(me?.saved ?? []),
+    ...(me?.following ?? []),
+    ...(me?.notices ?? []).map(n => n.postId).filter(Boolean),
+  ]);
+  const kept: Post[] = [];
+  const rest: Post[] = [];
+  for (const post of posts) {
+    if (post.authorId === me?.id || pinned.has(post.id)) kept.push(post);
+    else rest.push(post);
+  }
+  const allowance = Math.max(0, MAX_CACHED_POSTS - kept.length);
+  if (kept.length >= MAX_CACHED_POSTS) return kept.slice(0, MAX_CACHED_POSTS);
+  return [...kept, ...rest.slice(0, allowance)].sort(
+    (a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+  );
+}
+
+export function mergePosts(existing: Post[], incoming: Post[], deletedId?: string, me?: Profile): Post[] {
   const byId = new Map<string, Post>();
   for (const post of existing) {
     if (post.id !== deletedId) byId.set(post.id, post);
@@ -18,9 +40,10 @@ export function mergePosts(existing: Post[], incoming: Post[], deletedId?: strin
   for (const post of incoming) {
     if (post.id !== deletedId) byId.set(post.id, post);
   }
-  return [...byId.values()].sort(
+  const sorted = [...byId.values()].sort(
     (a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
   );
+  return prunePosts(sorted, me);
 }
 
 export function mergePeople(
@@ -56,11 +79,12 @@ export function mergePhotos(
 export function applyDeltaReply(current: AppState | undefined, reply: DeltaReplyPayload): AppState | undefined {
   if (reply.state) return reply.state;
   if (reply.mode !== 'delta' || !current) return current;
+  const nextMe = reply.me ?? current.me;
   return {
-    me: reply.me ?? current.me,
+    me: nextMe,
     posts:
       reply.post || reply.deletedPostId
-        ? mergePosts(current.posts, reply.post ? [reply.post] : [], reply.deletedPostId)
+        ? mergePosts(current.posts, reply.post ? [reply.post] : [], reply.deletedPostId, nextMe)
         : current.posts,
     people: mergePeople(current.people, reply.people),
     photos: reply.photos !== undefined ? reply.photos : current.photos,
@@ -81,7 +105,7 @@ export function mergeBootstrapState(
   }
   return {
     me: boot.me,
-    posts: mergePosts(current.posts, boot.posts),
+    posts: mergePosts(current.posts, boot.posts, undefined, boot.me),
     people: mergePeople(current.people, boot.people),
     photos: mergePhotos(current.photos, boot.photos),
   };
@@ -102,7 +126,7 @@ export function mergePartialData(
   if (!hasPosts && !hasPeople && !hasPhotos) return current;
   return {
     ...current,
-    posts: hasPosts ? mergePosts(current.posts, slice.posts!) : current.posts,
+    posts: hasPosts ? mergePosts(current.posts, slice.posts!, undefined, current.me) : current.posts,
     people: hasPeople ? mergePeople(current.people, slice.people) : current.people,
     photos: hasPhotos ? mergePhotos(current.photos, slice.photos) : current.photos,
   };
