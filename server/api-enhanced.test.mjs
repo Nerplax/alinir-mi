@@ -77,10 +77,12 @@ async function startServer(options = {}) {
   return {
     dir,
     dbPath,
+    baseUrl,
     server,
     api,
     registerUser,
     async close() {
+      server.closeAllConnections?.();
       await new Promise(resolve => server.close(resolve));
       await rm(dir, { recursive: true, force: true });
     },
@@ -1082,6 +1084,8 @@ test('Resend recovery email renders TR/EN HTML+text, /health reports safe servic
       emailRecovery: true,
       pushEnabled: false,
       backupOffsite: false,
+      guestBrowse: false,
+      adminAlerts: false,
     });
   } finally {
     await env.close();
@@ -2662,6 +2666,350 @@ test('Badge system: tiered category expertise, 5 trust badges, featured showcase
     });
     assert.equal(clearFeat.status, 200);
     assert.equal(clearFeat.body.state.people[bob.id].featuredBadge, undefined);
+  } finally {
+    await env.close();
+  }
+});
+
+test('Beta hardening: legacy /state 410, GET read rate limits, legal trustProxy IP, and login brute-force lockout', async () => {
+  const alerts = [];
+  const env = await startServer({
+    allowLegacyState: false,
+    trustProxy: { mode: 'xff', hops: 1 },
+    rateLimits: {
+      readHeavy: { max: 2, windowMs: 60_000 },
+      readLight: { max: 50, windowMs: 60_000 },
+      question: { max: 8, windowMs: 3_600_000 },
+      entry: { max: 15, windowMs: 60_000 },
+      interactive: { max: 60, windowMs: 60_000 },
+      report: { max: 10, windowMs: 3_600_000 },
+      mutation: { max: 25, windowMs: 60_000 },
+    },
+    adminAlert: async payload => {
+      alerts.push(payload);
+      return true;
+    },
+  });
+  try {
+    const user = await env.registerUser('Hardening', 'hardening@example.test');
+
+    // 1. Legacy /state returns 410 Gone when disabled
+    const legacy = await env.api('/state', { token: user.token });
+    assert.equal(legacy.status, 410);
+
+    // 2. Heavy GET endpoints (/search, /rankings) enforce readHeavy rate limit
+    assert.equal((await env.api('/search?q=test', { token: user.token })).status, 200);
+    assert.equal((await env.api('/rankings?days=7', { token: user.token })).status, 200);
+    const throttled = await env.api('/search?q=again', { token: user.token });
+    assert.equal(throttled.status, 429);
+    assert.ok(Number(throttled.headers.get('retry-after')) >= 1);
+
+    // 3. /legal/support isolates rate limit per X-Forwarded-For IP (not proxy socket IP) and notifies admin
+    for (let i = 0; i < 12; i++) {
+      const res = await fetch(`${env.baseUrl}/legal/support`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'X-Forwarded-For': '198.51.100.10',
+        },
+        body: new URLSearchParams({ email: 'a@example.test', note: `Support ${i}` }),
+      });
+      assert.equal(res.status, 201);
+    }
+    const blockedSameIp = await fetch(`${env.baseUrl}/legal/support`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Forwarded-For': '198.51.100.10',
+      },
+      body: new URLSearchParams({ email: 'a@example.test', note: 'Support 13' }),
+    });
+    assert.equal(blockedSameIp.status, 429);
+
+    const allowedDifferentIp = await fetch(`${env.baseUrl}/legal/support`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Forwarded-For': '198.51.100.25',
+      },
+      body: new URLSearchParams({ email: 'b@example.test', note: 'Different IP support' }),
+    });
+    assert.equal(allowedDifferentIp.status, 201);
+    assert.ok(alerts.length >= 1);
+
+    // 4. Per-email brute-force lockout triggers after 10 failed logins
+    const guestSess = await env.api('/session', { method: 'POST' });
+    const guestToken = guestSess.body.token;
+    await env.api('/action', {
+      method: 'POST',
+      token: guestToken,
+      body: { type: 'acceptTerms', version: policyVersion, language: 'tr' },
+    });
+    for (let i = 0; i < 10; i++) {
+      const fail = await env.api('/action', {
+        method: 'POST',
+        token: guestToken,
+        body: { type: 'account', op: 'login', email: 'hardening@example.test', password: 'wrong-password' },
+      });
+      assert.equal(fail.status, 400);
+    }
+    const locked = await env.api('/action', {
+      method: 'POST',
+      token: guestToken,
+      body: { type: 'account', op: 'login', email: 'hardening@example.test', password: 'TestPassword123!' },
+    });
+    assert.equal(locked.status, 429);
+  } finally {
+    await env.close();
+  }
+});
+
+test('Beta moderation: content screening, 3-report auto-hide, admin alerts, and admin member search + hide_and_suspend', async () => {
+  const alerts = [];
+  const adminKey = '11'.repeat(32);
+  const dir = await mkdtemp(join(tmpdir(), 'alinir-mod-'));
+  const dbPath = join(dir, 'mod.sqlite');
+  const server = createApi(dbPath, {
+    demo: false,
+    requireAccount: true,
+    rateLimits: true,
+    autoHideThreshold: 3,
+    adminAlert: async payload => {
+      alerts.push(payload);
+      return true;
+    },
+    admin: { origin: 'http://127.0.0.1:4399', key: adminKey },
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  function adminReq(path, { method = 'GET', headers = {}, body } = {}) {
+    return new Promise((resolve, reject) => {
+      const req = httpRequest(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path,
+          method,
+          headers: { Host: '127.0.0.1:4399', ...headers },
+        },
+        res => {
+          const chunks = [];
+          res.on('data', c => chunks.push(c));
+          res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+        },
+      );
+      req.on('error', reject);
+      if (body) req.write(body);
+      req.end();
+    });
+  }
+
+  async function api(path, { method = 'GET', token, body, headers = {} } = {}) {
+    const res = await fetch(baseUrl + path, {
+      method,
+      headers: {
+        ...(token && { Authorization: `Bearer ${token}` }),
+        ...(body !== undefined && { 'Content-Type': 'application/json' }),
+        ...headers,
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let json;
+    try {
+      json = text ? JSON.parse(text) : undefined;
+    } catch {
+      json = text;
+    }
+    return { status: res.status, headers: res.headers, body: json };
+  }
+  async function reg(name, email) {
+    const s = await api('/session', { method: 'POST' });
+    const tkn = s.body.token;
+    await api('/action', { method: 'POST', token: tkn, body: { type: 'acceptTerms', version: policyVersion, language: 'tr' } });
+    const r = await api('/action', {
+      method: 'POST',
+      token: tkn,
+      body: { type: 'account', op: 'register', name, email, password: 'TestPassword123!' },
+    });
+    return { token: r.body.token, id: r.body.state.me.id };
+  }
+
+  try {
+    const author = await reg('ModAuthor', 'modauthor@example.test');
+    const r1 = await reg('Rep1', 'rep1@example.test');
+    const r2 = await reg('Rep2', 'rep2@example.test');
+    const r3 = await reg('Rep3', 'rep3@example.test');
+
+    // 1. Screening blocks spam/scam, severe abuse, repeated chars, 4+ links, but allows normal words like "siklon"
+    const baseQ = {
+      product: 'Dyson Siklon V15',
+      brand: 'Dyson',
+      category: 'Ev ve Mutfak',
+      subcategory: 'Robot Süpürge',
+      price: 24000,
+      question: 'Siklon süpürge bu fiyata alınır mı?',
+      details: 'Evde kedi tüyü var.',
+    };
+    const okQ = await api('/action', { method: 'POST', token: author.token, body: { type: 'question', question: baseQ } });
+    assert.equal(okQ.status, 200);
+    const postId = okQ.body.createdId;
+
+    const spamRes = await api('/action', {
+      method: 'POST',
+      token: author.token,
+      body: { type: 'entry', postId, entry: { text: 'Yatırımsız bonus kazanmak için hemen tıkla!', owns: false } },
+    });
+    assert.equal(spamRes.status, 400);
+
+    const repeatRes = await api('/action', {
+      method: 'POST',
+      token: author.token,
+      body: { type: 'entry', postId, entry: { text: 'Çooooooooooooooook iyi', owns: false } },
+    });
+    assert.equal(repeatRes.status, 400);
+
+    const linkFloodRes = await api('/action', {
+      method: 'POST',
+      token: author.token,
+      body: {
+        type: 'entry',
+        postId,
+        entry: { text: 'https://a.test https://b.test https://c.test https://d.test', owns: false },
+      },
+    });
+    assert.equal(linkFloodRes.status, 400);
+
+    // Duplicate spam blocks 3rd identical long comment in 5 minutes
+    const dupText = 'Bu ürünü iki aydır kullanıyorum gayet memnun kaldım tavsiye ederim.';
+    assert.equal((await api('/action', { method: 'POST', token: r1.token, body: { type: 'entry', postId, entry: { text: dupText, owns: true } } })).status, 200);
+    assert.equal((await api('/action', { method: 'POST', token: r1.token, body: { type: 'entry', postId, entry: { text: dupText, owns: true } } })).status, 200);
+    assert.equal((await api('/action', { method: 'POST', token: r1.token, body: { type: 'entry', postId, entry: { text: dupText, owns: true } } })).status, 429);
+
+    // 2. Three distinct reports auto-hide the post and trigger an urgent admin alert
+    await api('/action', { method: 'POST', token: r1.token, body: { type: 'report', subject: author.id, postId, reason: 'spam' } });
+    await api('/action', { method: 'POST', token: r2.token, body: { type: 'report', subject: author.id, postId, reason: 'spam' } });
+    // Still visible after 2 reports
+    assert.equal((await api(`/posts/${postId}`, { token: r3.token })).status, 200);
+
+    await api('/action', { method: 'POST', token: r3.token, body: { type: 'report', subject: author.id, postId, reason: 'spam' } });
+    // Auto-hidden after 3rd distinct report
+    assert.equal((await api(`/posts/${postId}`, { token: r3.token })).status, 404);
+    assert.ok(alerts.some(a => a.urgent && /otomatik gizlendi/i.test(a.subject)));
+
+    // 3. Admin panel supports search, members tab, and hide_and_suspend
+    const authHeader = 'Basic ' + Buffer.from(`operator:${adminKey}`).toString('base64');
+    const adminSearch = await adminReq('/admin?tab=members&q=ModAuthor', {
+      headers: { Authorization: authHeader },
+    });
+    assert.equal(adminSearch.status, 200);
+    assert.match(adminSearch.text, /ModAuthor/);
+
+    const reportsList = await adminReq('/admin?tab=reports&reason=spam&q=ModAuthor', {
+      headers: { Authorization: authHeader },
+    });
+    assert.equal(reportsList.status, 200);
+    const reportIdMatch = /tab=reports&amp;id=([a-z0-9-]+)/i.exec(reportsList.text);
+    assert.ok(reportIdMatch);
+
+    const formBody = new URLSearchParams({ kind: 'report', id: reportIdMatch[1], operation: 'hide_and_suspend' }).toString();
+    const combo = await adminReq('/admin', {
+      method: 'POST',
+      headers: {
+        Origin: 'http://127.0.0.1:4399',
+        Authorization: authHeader,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Content-Length': String(Buffer.byteLength(formBody)),
+      },
+      body: formBody,
+    });
+    assert.equal(combo.status, 303);
+
+    // Author is now suspended and cannot publish
+    const blockedPost = await api('/action', {
+      method: 'POST',
+      token: author.token,
+      body: { type: 'question', question: { ...baseQ, product: 'Yeni Ürün' } },
+    });
+    assert.equal(blockedPost.status, 403);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Guest read-only browse mode: browse feed, detail, search, and media after terms while blocking all writes', async () => {
+  const env = await startServer({ guestBrowse: true });
+  try {
+    const author = await env.registerUser('Seller', 'seller@example.test');
+    const created = await env.api('/action', {
+      method: 'POST',
+      token: author.token,
+      body: {
+        type: 'question',
+        question: {
+          product: 'AirPods Pro 2',
+          brand: 'Apple',
+          category: 'Elektronik',
+          subcategory: 'Kulaklık',
+          price: 9500,
+          question: 'Günlük kullanım için alınır mı?',
+          details: 'Ofiste kullanacağım.',
+          photo: TINY_PNG_BASE64,
+        },
+      },
+    });
+    assert.equal(created.status, 200);
+    const postId = created.body.createdId;
+    const imagePath = created.body.state.posts[0].image;
+
+    // 1. Unauthenticated requests remain 401
+    assert.equal((await env.api('/feed')).status, 401);
+
+    // 2. Guest without terms acceptance gets 428 on /feed
+    const rawSession = await env.api('/session', { method: 'POST' });
+    const rawToken = rawSession.body.token;
+    assert.equal((await env.api('/feed', { token: rawToken })).status, 428);
+
+    // 3. After accepting terms, guest can browse bootstrap, feed, detail, search, and media
+    const accepted = await env.api('/action', {
+      method: 'POST',
+      token: rawToken,
+      headers: { 'X-Alinir-Mode': 'delta' },
+      body: { type: 'acceptTerms', version: policyVersion, language: 'tr' },
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.state.me.guestBrowseReady, true);
+    assert.equal(accepted.body.state.posts.length, 1);
+
+    const feedRes = await env.api('/feed?view=all&includePeople=1', { token: rawToken });
+    assert.equal(feedRes.status, 200);
+    assert.equal(feedRes.body.posts[0].id, postId);
+
+    const detailRes = await env.api(`/posts/${postId}`, { token: rawToken });
+    assert.equal(detailRes.status, 200);
+
+    const searchRes = await env.api('/search?q=AirPods', { token: rawToken });
+    assert.equal(searchRes.status, 200);
+    assert.equal(searchRes.body.posts.length, 1);
+
+    const imgRes = await fetch(env.baseUrl + imagePath, { headers: { Authorization: `Bearer ${rawToken}` } });
+    assert.equal(imgRes.status, 200);
+
+    // 4. Guest still cannot vote, comment, ask, upload media, or fetch link previews
+    assert.equal((await env.api('/action', { method: 'POST', token: rawToken, body: { type: 'vote', postId, choice: 'buy' } })).status, 403);
+    assert.equal((await env.api('/action', { method: 'POST', token: rawToken, body: { type: 'save', postId } })).status, 403);
+    assert.equal((await env.api('/action', { method: 'POST', token: rawToken, body: { type: 'entry', postId, entry: { text: 'Alınır', owns: false } } })).status, 403);
+    assert.equal((await env.api('/link-preview', { method: 'POST', token: rawToken, body: { url: 'https://example.com' } })).status, 403);
+    const uploadRes = await fetch(`${env.baseUrl}/media/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${rawToken}`, 'Content-Type': 'application/octet-stream' },
+      body: Buffer.from(TINY_PNG_BASE64, 'base64'),
+    });
+    assert.equal(uploadRes.status, 403);
   } finally {
     await env.close();
   }

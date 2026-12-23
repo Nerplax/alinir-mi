@@ -26,6 +26,7 @@ import { moderation } from './moderation.mjs';
 import { offsiteSettings } from './offsite-backup.mjs';
 import { expoPushTransport, pushNotifications } from './push.mjs';
 import { questionLinks } from './question-share.mjs';
+import { adminAlertTransport } from './recovery-email.mjs';
 import { seedData } from './seed.mjs';
 import { handleProductAction } from './api/actions-products.mjs';
 import {
@@ -54,10 +55,14 @@ export function createApi(
   {
     demo = false,
     requireAccount = true,
+    guestBrowse = process.env.ALINIR_GUEST_BROWSE !== '0' && !process.env.NODE_TEST_CONTEXT,
+    allowLegacyState = process.env.NODE_ENV !== 'production' || process.env.ALINIR_ALLOW_LEGACY_STATE === '1',
     pushTransport = expoPushTransport(),
     pushInterval = 15_000,
     consultationInterval = 15_000,
     mailTransport,
+    adminAlert = adminAlertTransport(),
+    autoHideThreshold,
     mediaStorage,
     linkPreviewFetcher,
     linkPreviewResolver,
@@ -143,10 +148,47 @@ export function createApi(
 
   schema.ensureIndexCurrent(transaction);
 
-  const safety = moderation(database);
+  const notifyAdmin = payload => {
+    if (!adminAlert) return;
+    void Promise.resolve()
+      .then(() => adminAlert(payload))
+      .catch(error => console.warn('Admin alert email failed:', error instanceof Error ? error.message : 'unknown'));
+  };
+
+  const safety = moderation(database, {
+    autoHideThreshold,
+    duplicateProtection: rateLimits !== false,
+    onAutoHide: () => schema.bumpFeedRev(),
+    onReport: info => {
+      notifyAdmin({
+        subject: info.autoHidden ? 'İçerik otomatik gizlendi' : `Yeni şikâyet (${info.reason})`,
+        summary: info.autoHidden
+          ? `Bir içerik ${info.reportCount} farklı bildirim aldığı için otomatik gizlendi.`
+          : `Yeni bir topluluk şikâyeti kaydedildi (${info.reason}).`,
+        lines: [
+          `Şikâyet ID: ${info.id}`,
+          `Neden: ${info.reason}`,
+          info.postId ? `Soru ID: ${info.postId}` : '',
+          info.entryId ? `Yanıt ID: ${info.entryId}` : '',
+          `Şikâyet edilen üye: ${info.subject}`,
+        ],
+        urgent: info.autoHidden || info.reason === 'unsafe',
+      });
+    },
+  });
   const mediaStore = createMediaStore(database, { externalBackend: mediaStorage });
   rollbackMediaDeletes = mediaStore.discardDeletes;
-  const serveLegal = legalPages(database);
+  const serveLegal = legalPages(database, {
+    trustProxy,
+    onRequest: reqInfo => {
+      notifyAdmin({
+        subject: reqInfo.kind === 'deletion' ? 'Yeni hesap silme talebi' : 'Yeni destek/KVKK talebi',
+        summary: `Yeni bir ${reqInfo.kind === 'deletion' ? 'hesap silme' : 'destek'} başvurusu alındı.`,
+        lines: [`Talep ID: ${reqInfo.id}`, `Tür: ${reqInfo.kind}`],
+        urgent: reqInfo.kind === 'deletion',
+      });
+    },
+  });
   const serveSharedQuestion = questionLinks(id => {
     if (safety.hidden(id)) return null;
     const row = findPost.get(id);
@@ -192,6 +234,7 @@ export function createApi(
       isUsernameAvailable: schema.isUsernameAvailable,
       allocateUniqueUsername: schema.allocateUniqueUsername,
       mediaStore,
+      guestBrowse,
     },
   );
 
@@ -239,7 +282,7 @@ export function createApi(
       }
     }
   });
-  queries = createQueries({ database, safety, authStore, demo, requireAccount, schema });
+  queries = createQueries({ database, safety, authStore, demo, requireAccount, guestBrowse, schema });
   const actionLimiter = createActionRateLimiter(rateLimits);
 
   const push = pushNotifications(database, transaction, {
@@ -278,7 +321,7 @@ export function createApi(
     member.notices = [notice, ...(member.notices ?? [])].slice(0, 80);
     updateProfile.run(JSON.stringify(member), member.id);
     schema.bumpFeedRev();
-    push.enqueue(member.id, notice, 'consultation');
+    push.enqueue(member.id, notice, 'consultation', productTitle(post));
   }
 
   function closeConsultations() {
@@ -329,7 +372,7 @@ export function createApi(
         ...(kind ? previous.filter(item => item.kind !== kind || item.postId !== post.id) : previous),
       ].slice(0, 80);
       updateProfile.run(JSON.stringify(member), member.id);
-      if (pushKind) push.enqueue(member.id, notice, pushKind);
+      if (pushKind) push.enqueue(member.id, notice, pushKind, productTitle(post));
     }
   }
 
@@ -367,7 +410,7 @@ export function createApi(
       };
       member.notices = [notice, ...(member.notices ?? [])].slice(0, 80);
       updateProfile.run(JSON.stringify(member), member.id);
-      jobs += push.enqueue(member.id, notice, 'price');
+      jobs += push.enqueue(member.id, notice, 'price', productTitle(item));
     }
     if (process.env.ALINIR_PUSH_LOG_DELIVERY === '1') {
       console.info('Price alert routing:', { inApp: notified.size, pushJobs: jobs });
@@ -545,11 +588,20 @@ export function createApi(
 
   function createRateLimiter(maxPerMinute) {
     const buckets = new Map();
+    const MAX_KEYS = 20_000;
     let clearAt = 0;
     return address => {
       const now = Date.now();
-      if (now >= clearAt) {
+      if (now >= clearAt || buckets.size > MAX_KEYS) {
         for (const [key, bucket] of buckets) if (bucket.until <= now) buckets.delete(key);
+        if (buckets.size > MAX_KEYS) {
+          const excess = buckets.size - MAX_KEYS;
+          let n = 0;
+          for (const key of buckets.keys()) {
+            buckets.delete(key);
+            if (++n >= excess) break;
+          }
+        }
         clearAt = now + 60_000;
       }
       let bucket = buckets.get(address);
@@ -564,6 +616,14 @@ export function createApi(
   const allowGuest = createRateLimiter(240);
   const allowPreview = createRateLimiter(20);
 
+  function enforceReadLimit(memberId, kind, response) {
+    const limitCheck = actionLimiter.check(memberId, kind);
+    if (!limitCheck.allowed) {
+      response.setHeader('Retry-After', String(limitCheck.retryAfterSeconds));
+      throw new ApiError('Çok hızlı işlem yapıyorsun. Biraz bekleyip tekrar dene.', 429);
+    }
+  }
+
   function checkActionAccess(me, action, publishing) {
     if (requireAccount && action.type !== 'account' && action.type !== 'acceptTerms' && !authStore.hasAccount(me.id)) {
       throw new ApiError('Devam etmek için giriş yap veya hesap aç.', 403);
@@ -577,6 +637,17 @@ export function createApi(
   }
 
   function requireReadAccess(token) {
+    const me = authStore.identity(token);
+    if (requireAccount && !guestBrowse && !authStore.hasAccount(me.id)) {
+      throw new ApiError('Devam etmek için giriş yap veya hesap aç.', 403);
+    }
+    if (requireAccount && me.terms?.version !== policyVersion) {
+      throw new ApiError('Devam etmek için güncel sözleşmeyi incele.', 428);
+    }
+    return me;
+  }
+
+  function requireWriteAccount(token) {
     const me = authStore.identity(token);
     if (requireAccount && !authStore.hasAccount(me.id)) {
       throw new ApiError('Devam etmek için giriş yap veya hesap aç.', 403);
@@ -768,6 +839,8 @@ export function createApi(
           emailRecovery: authStore.emailRecoveryReady,
           pushEnabled: Boolean(pushTransport),
           backupOffsite,
+          guestBrowse: Boolean(guestBrowse),
+          adminAlerts: Boolean(adminAlert),
         });
       }
 
@@ -797,7 +870,7 @@ export function createApi(
       const parsedUrl = new URL(request.url, 'http://localhost');
 
       if (endpoint === '/media/upload' && request.method === 'POST') {
-        const me = requireReadAccess(auth[1]);
+        const me = requireWriteAccount(auth[1]);
         if (safety.suspended(me.id)) {
           throw new ApiError('Hesap kısıtlandı. Destek üzerinden itiraz edebilirsin.', 403);
         }
@@ -847,6 +920,7 @@ export function createApi(
 
       if (endpoint === '/bootstrap' && request.method === 'GET') {
         const me = authStore.identity(auth[1]);
+        enforceReadLimit(me.id, 'readLight', response);
         const tag = buildEtag(me, auth[1], request);
         response.setHeader('ETag', tag);
         if (request.headers['if-none-match'] === tag) return send(304);
@@ -855,43 +929,51 @@ export function createApi(
 
       if (endpoint === '/feed' && request.method === 'GET') {
         const me = requireReadAccess(auth[1]);
+        enforceReadLimit(me.id, 'readLight', response);
         return send(200, queries.feedPage(me, parsedUrl.searchParams));
       }
 
       if (endpoint?.startsWith('/posts/') && request.method === 'GET') {
         const me = requireReadAccess(auth[1]);
+        enforceReadLimit(me.id, 'readLight', response);
         const postId = decodeURIComponent(endpoint.slice(7));
         return send(200, queries.getPost(me, postId));
       }
 
       if (endpoint?.startsWith('/members/') && request.method === 'GET') {
         const me = requireReadAccess(auth[1]);
+        enforceReadLimit(me.id, 'readHeavy', response);
         const memberId = decodeURIComponent(endpoint.slice(9));
         return send(200, queries.memberProfile(me, memberId));
       }
 
       if (endpoint === '/me/posts' && request.method === 'GET') {
-        const me = requireReadAccess(auth[1]);
+        const me = requireWriteAccount(auth[1]);
+        enforceReadLimit(me.id, 'readLight', response);
         return send(200, queries.memberCollection(me, parsedUrl.searchParams.get('kind')));
       }
 
       if (endpoint === '/search' && request.method === 'GET') {
         const me = requireReadAccess(auth[1]);
+        enforceReadLimit(me.id, 'readHeavy', response);
         return send(200, queries.search(me, parsedUrl.searchParams));
       }
 
       if (endpoint === '/rankings' && request.method === 'GET') {
         const me = requireReadAccess(auth[1]);
+        enforceReadLimit(me.id, 'readHeavy', response);
         return send(200, queries.rankings(me, parsedUrl.searchParams));
       }
 
       if (endpoint === '/products/detail' && request.method === 'GET') {
         const me = requireReadAccess(auth[1]);
+        enforceReadLimit(me.id, 'readHeavy', response);
         return send(200, queries.productDetail(me, parsedUrl.searchParams.get('key')));
       }
 
       if (endpoint === '/sync' && request.method === 'GET') {
         const me = authStore.identity(auth[1]);
+        enforceReadLimit(me.id, 'readLight', response);
         const tag = buildEtag(me, auth[1], request);
         response.setHeader('ETag', tag);
         if (request.headers['if-none-match'] === tag) return send(304);
@@ -902,7 +984,7 @@ export function createApi(
       }
 
       if (endpoint === '/link-preview' && request.method === 'POST') {
-        const me = requireReadAccess(auth[1]);
+        const me = requireWriteAccount(auth[1]);
         if (safety.suspended(me.id)) {
           throw new ApiError('Hesap kısıtlandı. Destek üzerinden itiraz edebilirsin.', 403);
         }
@@ -922,7 +1004,11 @@ export function createApi(
       }
 
       if (endpoint === '/state' && request.method === 'GET') {
+        if (!allowLegacyState) {
+          throw new ApiError('Bu uç artık kullanılmıyor. Lütfen uygulamayı güncelle.', 410);
+        }
         const me = authStore.identity(auth[1]);
+        enforceReadLimit(me.id, 'readHeavy', response);
         const tag = buildEtag(me, auth[1], request);
         response.setHeader('ETag', tag);
         if (request.headers['if-none-match'] === tag) return send(304);
@@ -964,7 +1050,7 @@ export function createApi(
           response.setHeader('Retry-After', String(limitCheck.retryAfterSeconds));
           throw new ApiError('Çok hızlı işlem yapıyorsun. Biraz bekleyip tekrar dene.', 429);
         }
-        if (publishing) safety.screen(action);
+        if (publishing) safety.screen(action, me.id);
         if (action.type === 'pushDevice') {
           if (!authStore.hasAccount(me.id) || me.terms?.version !== policyVersion || safety.suspended(me.id)) {
             throw new ApiError('Devam etmek için giriş yap veya hesap aç.', 403);

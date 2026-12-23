@@ -70,6 +70,38 @@ export function recoveryEmailTransport(env=process.env, fetchImpl=fetch) {
   };
 }
 
+export function adminAlertTransport(env=process.env, fetchImpl=fetch) {
+  const secret=env.ALINIR_EMAIL_API_KEY?.trim();
+  const from=env.ALINIR_EMAIL_FROM?.trim();
+  const to=env.ALINIR_ADMIN_ALERT_EMAIL?.trim();
+  if(!secret || !from || !to || !to.includes('@'))return undefined;
+  const adminOrigin=env.ALINIR_ADMIN_ORIGIN?.trim() || '';
+  const sentTimestamps=[];
+  const HOUR=3_600_000;
+  const MAX_PER_HOUR=20;
+  return async ({subject,summary,lines=[],urgent=false})=>{
+    const now=Date.now();
+    while(sentTimestamps.length && now-sentTimestamps[0]>=HOUR)sentTimestamps.shift();
+    if(!urgent && sentTimestamps.length>=MAX_PER_HOUR)return false;
+    sentTimestamps.push(now);
+    const linkLine=adminOrigin ? `Yönetici paneli: ${adminOrigin}/admin` : '';
+    const detailLines=[...lines,linkLine].filter(Boolean);
+    const text=[summary,'',...detailLines].join('\n');
+    const html=`<!doctype html><html lang="tr"><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:20px;color:#0f172a;background:#f8fafc;">
+      <div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:20px;">
+        <p style="margin:0 0 8px;font-size:12px;font-weight:700;color:#0f766e;">Alınır mı? Moderasyon Uyarısı</p>
+        <h1 style="margin:0 0 12px;font-size:18px;">${escapeHtml(summary)}</h1>
+        ${detailLines.map(line=>`<p style="margin:6px 0;font-size:14px;color:#334155;">${escapeHtml(line)}</p>`).join('')}
+      </div></body></html>`;
+    const response=await fetchImpl('https://api.resend.com/emails',{
+      method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},
+      body:JSON.stringify({from,to:[to],subject:`[Alınır mı?] ${subject}`,text,html}),signal:AbortSignal.timeout(10_000),
+    });
+    if(!response.ok)throw Error('Admin alert mail status '+response.status);
+    return true;
+  };
+}
+
 export function emailChallenges(db,deliver=recoveryEmailTransport()) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS verified_emails(owner TEXT PRIMARY KEY,email TEXT NOT NULL,verified INTEGER NOT NULL);

@@ -65,7 +65,17 @@ export function s3MediaSettings(env = process.env) {
   if (!bucket || !endpoint || !accessKeyId || !secretAccessKey) return null;
   const region = env.ALINIR_MEDIA_S3_REGION?.trim() || 'auto';
   const prefix = (env.ALINIR_MEDIA_S3_PREFIX?.trim() || 'alinir-mi/media').replace(/^\/+|\/+$/g, '');
-  const forcePathStyle = env.ALINIR_MEDIA_S3_FORCE_PATH_STYLE === '1';
+  let localEndpoint = false;
+  try {
+    const parsed = new URL(endpoint);
+    localEndpoint = ['localhost', '127.0.0.1'].includes(parsed.hostname);
+  } catch {
+    localEndpoint = false;
+  }
+  const forcePathStyle =
+    env.ALINIR_MEDIA_S3_FORCE_PATH_STYLE !== undefined
+      ? env.ALINIR_MEDIA_S3_FORCE_PATH_STYLE === '1'
+      : localEndpoint;
   return { bucket, endpoint, region, prefix, accessKeyId, secretAccessKey, forcePathStyle };
 }
 

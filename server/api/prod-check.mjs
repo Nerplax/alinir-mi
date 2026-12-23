@@ -184,6 +184,25 @@ export function auditProdConfig(env = process.env) {
     push('cors', 'CORS İzin Listesi', 'warn', 'Boş (* açık); canlı web yayınında ALINIR_CORS_ORIGINS tanımlanması önerilir.', false);
   }
 
+  // 11. Publisher legal identity & admin moderation alerts
+  if (env.ALINIR_OPERATOR?.trim() && env.ALINIR_CONTACT?.trim()) {
+    push('legal', 'Yayıncı & KVKK Bilgileri', 'ok', 'Yayıncı adı ve iletişim bilgisi tanımlı.', false);
+  } else {
+    push('legal', 'Yayıncı & KVKK Bilgileri', 'warn', 'ALINIR_OPERATOR, ALINIR_ADDRESS ve ALINIR_CONTACT yayından önce tanımlanmalı.', false);
+  }
+
+  if (env.ALINIR_ADMIN_ALERT_EMAIL?.trim()) {
+    if (!env.ALINIR_ADMIN_ALERT_EMAIL.includes('@')) {
+      push('adminAlert', 'Moderasyon E-posta Uyarısı', 'fail', 'ALINIR_ADMIN_ALERT_EMAIL geçerli bir e-posta adresi olmalı.', false);
+    } else if (!emailKey || !emailFrom) {
+      push('adminAlert', 'Moderasyon E-posta Uyarısı', 'warn', 'Uyarı e-postası için Resend (ALINIR_EMAIL_*) ayarları da gerekli.', false);
+    } else {
+      push('adminAlert', 'Moderasyon E-posta Uyarısı', 'ok', 'Yeni şikâyet ve güvenlik bildirimleri e-posta ile iletilecek.', false);
+    }
+  } else {
+    push('adminAlert', 'Moderasyon E-posta Uyarısı', 'warn', 'ALINIR_ADMIN_ALERT_EMAIL tanımlı değil; şikâyetler yalnızca panelden görülür.', false);
+  }
+
   const summary = {
     ok: checks.filter(c => c.status === 'ok').length,
     warn: checks.filter(c => c.status === 'warn').length,

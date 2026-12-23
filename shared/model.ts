@@ -86,6 +86,7 @@ export type Profile = {
   reportHistory?: ReportReceipt[];
   account?: { email: string; provider: 'apple' | 'google' | 'password'; emailVerified?:boolean };
   emailRecoveryReady?: boolean;
+  guestBrowseReady?: boolean;
   diagnosticsOptIn?: boolean;
   googleReady?: boolean;
   appleReady?: boolean;

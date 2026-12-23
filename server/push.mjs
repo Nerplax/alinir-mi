@@ -9,6 +9,25 @@ const templates={
   en:{price:'A product reached your target price.',comment:'A question you follow received a new comment.',consultation:'Your timed poll results are ready.'},
 };
 
+function cleanPushLabel(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/\s+/g, ' ').trim().slice(0, 64);
+}
+
+export function formatPushBody(locale, kind, label) {
+  const lang = locale === 'en' ? 'en' : 'tr';
+  const clean = cleanPushLabel(label);
+  if (!clean) return templates[lang][kind];
+  if (lang === 'en') {
+    if (kind === 'price') return `${clean} reached your target price.`;
+    if (kind === 'comment') return `${clean} · New comment on a question you follow.`;
+    return `${clean} · Your timed poll results are ready.`;
+  }
+  if (kind === 'price') return `${clean} hedef fiyatına indi.`;
+  if (kind === 'comment') return `${clean} · Takip ettiğin soruya yeni yorum geldi.`;
+  return `${clean} · Süreli danışmanın sonucu hazır.`;
+}
+
 export function expoPushTransport() {
   if(process.env.ALINIR_PUSH_ENABLED!=='1')return undefined;
   const accessToken=process.env.ALINIR_EXPO_PUSH_ACCESS_TOKEN;
@@ -53,6 +72,9 @@ export function pushNotifications(db, transaction, {transport, maySend}) {
     if(!db.prepare("SELECT 1 FROM pragma_table_info('push_devices') WHERE name='consultation'").get()) {
       db.exec('ALTER TABLE push_devices ADD COLUMN consultation INTEGER NOT NULL DEFAULT 0');
     }
+    if(!db.prepare("SELECT 1 FROM pragma_table_info('push_outbox') WHERE name='label'").get()) {
+      db.exec("ALTER TABLE push_outbox ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+    }
   });
   const find=db.prepare('SELECT * FROM push_devices WHERE session=?');
   const remove=db.prepare('DELETE FROM push_devices WHERE session=?');
@@ -94,13 +116,14 @@ export function pushNotifications(db, transaction, {transport, maySend}) {
       (kind='price' AND ?=0) OR (kind='comment' AND ?=0) OR (kind='consultation' AND ?=0))`).run(key,+action.price,+action.comment,+consultation);
   }
 
-  function enqueue(owner,notice,kind) {
+  function enqueue(owner,notice,kind,label='') {
     if(!transport)return 0;
     const now=Date.now();
-    return db.prepare(`INSERT OR IGNORE INTO push_outbox(notice,session,post,actor,kind,created,due)
-      SELECT ?, sid.key, ?, ?, ?, ?, ? FROM sessions sid JOIN push_devices device ON device.session=sid.key
+    const cleanLabel=cleanPushLabel(label);
+    return db.prepare(`INSERT OR IGNORE INTO push_outbox(notice,session,post,actor,kind,created,due,label)
+      SELECT ?, sid.key, ?, ?, ?, ?, ?, ? FROM sessions sid JOIN push_devices device ON device.session=sid.key
       WHERE sid.owner=? AND sid.expires>? AND ((?='price' AND device.price=1) OR (?='comment' AND device.comment=1) OR (?='consultation' AND device.consultation=1))`)
-      .run(notice.id,notice.postId,notice.actor,kind,now,now,owner,now,kind,kind,kind).changes;
+      .run(notice.id,notice.postId,notice.actor,kind,now,now,cleanLabel,owner,now,kind,kind,kind).changes;
   }
 
   async function drain() {
@@ -126,7 +149,7 @@ export function pushNotifications(db, transaction, {transport, maySend}) {
         }
         try {
           const reply=job.receipt ? await transport.receipt(job.receipt) : await transport.send({
-            to:job.token,title:'Alınır mı?',body:templates[job.locale][job.kind],channelId:'community',sound:'default',
+            to:job.token,title:'Alınır mı?',body:formatPushBody(job.locale,job.kind,job.label),channelId:'community',sound:'default',
             data:{postId:job.post,owner:job.owner,noticeId:job.notice},
           });
           if(!db.isOpen)break;

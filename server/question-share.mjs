@@ -93,8 +93,8 @@ function buildPreview(preview, english) {
       : (english ? 'No votes yet · Cast the first vote' : 'Henüz oy yok · İlk oyu sen ver'));
 
   const foot = english
-    ? 'Sign in to read details, comments and cast your vote.'
-    : 'Detayları, yorumları görmek ve oy vermek için giriş yap.';
+    ? 'Open in the app to read details, comments and cast your vote.'
+    : 'Detayları ve yorumları görmek, oy vermek için uygulamada aç.';
   const ogTitle = `${truncate(heading, 56)} · ${truncate(preview.question, 72)} — Alınır mı?`;
   const ogDescription = `${priceText} · ${ogSummary}. ${foot}`;
 

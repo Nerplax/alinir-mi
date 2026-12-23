@@ -1199,8 +1199,8 @@ test('device push sends only opted-in events, preserves old-price watches, and r
   for(let i=0;i<80&&sent.length<2;i++)await delay(15);
   assert.equal(sent.length,2);
   const byDevice=new Map(sent.map(item=>[item.to,item]));
-  assert.equal(byDevice.get(priceToken).body,'A product reached your target price.');
-  assert.equal(byDevice.get(commentToken).body,'Takip ettiğin bir soruya yeni yorum geldi.');
+  assert.equal(byDevice.get(priceToken).body,'Örnek Mini X reached your target price.');
+  assert.equal(byDevice.get(commentToken).body,'Örnek Mini X · Takip ettiğin soruya yeni yorum geldi.');
   assert.equal(byDevice.get(commentToken).data.postId,postId);
   assert.equal(byDevice.get(commentToken).data.owner,commentReader.state.me.id);
   await act(commentReader,{type:'account',op:'logout'});
@@ -1255,7 +1255,7 @@ test('timed consultations close voting, preserve feedback and deliver a result o
   assert.deepEqual(notices.find(n=>n.postId===duel).result,{first:0,second:1,comparison:true});
   for(let i=0;i<80&&sent.length<2;i++)await delay(15);
   assert.equal(sent.length,2);
-  assert.ok(sent.every(message=>message.to===device&&message.body==='Your timed poll results are ready.'));
+  assert.ok(sent.every(message=>message.to===device&&message.body==='Mini X · Your timed poll results are ready.'));
   await service.close();
   service=await listen(path,false,true,options);
   assert.deepEqual(await getNotices(),notices);

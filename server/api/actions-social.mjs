@@ -23,10 +23,11 @@ export function handleMemberAction(ctx, me, action, uploads) {
     return reply(me, { bootstrap: true });
   }
   if (action.type === 'block' || action.type === 'report') {
-    safety.action(me, action);
+    const result = safety.action(me, action);
     ctx.schema.bumpMemberRev(me.id);
     if (action.type === 'block') ctx.schema.bumpMemberRev(action.subject);
-    return reply(me, action.type === 'block' ? { bootstrap: true } : {});
+    if (result?.autoHidden) ctx.schema.bumpFeedRev();
+    return reply(me, action.type === 'block' || result?.autoHidden ? { bootstrap: true } : {});
   }
   if (action.type === 'followSearch') {
     if (typeof action.enabled !== 'boolean') throw new ApiError('Takip seçimi geçersiz.');

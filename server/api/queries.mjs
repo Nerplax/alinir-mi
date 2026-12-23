@@ -53,7 +53,7 @@ export function serializeModelPage(page, viewer) {
   };
 }
 
-export function createQueries({ database, safety, authStore, demo, requireAccount, schema }) {
+export function createQueries({ database, safety, authStore, demo, requireAccount, guestBrowse = false, schema }) {
   const allPosts = database.prepare('SELECT data FROM posts');
   const findPost = database.prepare('SELECT data FROM posts WHERE id = ?');
   const excludedDemoIds = JSON.stringify(demo ? [] : [...demoPhotos.keys()]);
@@ -239,7 +239,7 @@ export function createQueries({ database, safety, authStore, demo, requireAccoun
 
   function decorateSelf(me, excluded, hidden, loadedPostsById) {
     const { gallery, ...self } = authStore.decorate(me);
-    if (requireAccount && (!self.account || me.terms?.version !== policyVersion)) {
+    if (requireAccount && ((!self.account && !guestBrowse) || me.terms?.version !== policyVersion)) {
       return { self, gateBlocked: true };
     }
     if (self.account) self.reportHistory = safety.receipts(me.id);
@@ -805,7 +805,7 @@ export function createQueries({ database, safety, authStore, demo, requireAccoun
 
   function state(me) {
     const { gallery, ...self } = authStore.decorate(me);
-    if (requireAccount && (!self.account || me.terms?.version !== policyVersion)) {
+    if (requireAccount && ((!self.account && !guestBrowse) || me.terms?.version !== policyVersion)) {
       return { posts: [], people: {}, photos: [], me: self };
     }
     if (self.account) self.reportHistory = safety.receipts(me.id);

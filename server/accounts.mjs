@@ -71,7 +71,45 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
   const flows = new Map();
   const appleChallenges = new Map();
   const attempts = new Map();
+  const authFailures = new Map();
+  const MAX_RATE_KEYS = 20_000;
+  const AUTH_FAILURE_WINDOW = 15 * 60_000;
+  const MAX_AUTH_FAILURES = 10;
   let revoking = false;
+
+  function pruneBounded(map, now) {
+    for (const [id, v] of map) if (v.until <= now) map.delete(id);
+    if (map.size > MAX_RATE_KEYS) {
+      const excess = map.size - MAX_RATE_KEYS;
+      let n = 0;
+      for (const id of map.keys()) {
+        map.delete(id);
+        if (++n >= excess) break;
+      }
+    }
+  }
+
+  function checkAuthFailures(email) {
+    const now = Date.now();
+    pruneBounded(authFailures, now);
+    const entry = authFailures.get(email);
+    if (entry && entry.until > now && entry.count >= MAX_AUTH_FAILURES) {
+      throw new ApiError('Çok fazla başarısız deneme oldu. 15 dakika sonra tekrar dene.', 429);
+    }
+  }
+
+  function recordAuthFailure(email) {
+    const now = Date.now();
+    const current = authFailures.get(email);
+    const entry = current && current.until > now
+      ? { count: current.count + 1, until: current.until }
+      : { count: 1, until: now + AUTH_FAILURE_WINDOW };
+    authFailures.set(email, entry);
+  }
+
+  function clearAuthFailures(email) {
+    authFailures.delete(email);
+  }
 
   async function revokeDeletedAppleAccounts() {
     if (!apple || revoking || !db.isOpen) return;
@@ -91,12 +129,12 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
       revoking = false;
     }
   }
-  function limit(key) {
+  function limit(key, max = 24) {
     const now = Date.now();
-    for (const [id, v] of attempts) if (v.until < now) attempts.delete(id);
+    pruneBounded(attempts, now);
     const value = attempts.get(key) ?? { count: 0, until: now + 60000 };
     attempts.set(key, value);
-    if (++value.count > 24) throw new ApiError('Bir dakika sonra tekrar dene.', 429);
+    if (++value.count > max) throw new ApiError('Bir dakika sonra tekrar dene.', 429);
   }
   function identity(token) {
     const row = db
@@ -291,7 +329,7 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
   async function handle(action, token, ip) {
     const me = identity(token);
     const current = account(me.id);
-    limit(ip);
+    limit(ip, 60);
     if (action.op === 'logout' || action.op === 'delete') {
       const reply = transaction(() => {
         if (action.op === 'delete') {
@@ -482,17 +520,22 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
       });
     }
     if (action.op === 'login') {
+      checkAuthFailures(email);
       const hash = await passwordHash(action.password, found?.salt ?? 'missing-account');
       return transaction(() => {
         identity(token);
         const latest = findEmail(email);
-        if (!latest?.hash || !timingSafeEqual(Buffer.from(hash), Buffer.from(latest.hash)))
+        if (!latest?.hash || !timingSafeEqual(Buffer.from(hash), Buffer.from(latest.hash))) {
+          recordAuthFailure(email);
           throw new ApiError('E-posta veya şifre yanlış.');
+        }
+        clearAuthFailures(email);
         transfer(me.id, latest.id);
         return issue(profile(latest.id));
       });
     }
     if (action.op === 'reset' || action.op === 'emailResetFinish') {
+      checkAuthFailures(email);
       const byEmail=action.op==='emailResetFinish';
       if(byEmail&&!emailProof.ready)throw new ApiError('E-posta gönderimi henüz hazır değil.',503);
       const challenge = digest(
@@ -519,7 +562,11 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
         transfer(me.id, latest.id);
         return rotate(profile(latest.id), { recovery: code });
       });
-      if(!reply)throw new ApiError(byEmail?'E-posta kodu geçersiz veya süresi doldu.':'Kurtarma anahtarı geçersiz.');
+      if(!reply){
+        recordAuthFailure(email);
+        throw new ApiError(byEmail?'E-posta kodu geçersiz veya süresi doldu.':'Kurtarma anahtarı geçersiz.');
+      }
+      clearAuthFailures(email);
       return reply;
     }
     throw new ApiError('Hesap işlemi tanınmadı.');
@@ -580,6 +627,7 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
         googleReady,
         appleReady: !!apple,
         emailRecoveryReady: emailProof.ready,
+        ...(hooks.guestBrowse ? { guestBrowseReady: true } : {}),
         account: a ? { email: a.email, provider, ...(a.hash&&emailProof.verified(a)?{emailVerified:true}:{}) } : undefined,
       };
     },
