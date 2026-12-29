@@ -45,6 +45,7 @@ import {
   resolveTrustProxy,
 } from './api/http-security.mjs';
 import { createMediaStore } from './api/media-store.mjs';
+import { createImageModerator } from './image-moderation.mjs';
 import { createQueries } from './api/queries.mjs';
 import { createActionRateLimiter } from './api/rate-limit.mjs';
 import { AWAITING_RESULT_EXPR, CONSULTATION_END_EXPR, createSchema } from './api/schema.mjs';
@@ -64,6 +65,7 @@ export function createApi(
     adminAlert = adminAlertTransport(),
     autoHideThreshold,
     mediaStorage,
+    imageClassifier,
     linkPreviewFetcher,
     linkPreviewResolver,
     rateLimits = !demo && !process.env.NODE_TEST_CONTEXT,
@@ -176,7 +178,8 @@ export function createApi(
       });
     },
   });
-  const mediaStore = createMediaStore(database, { externalBackend: mediaStorage });
+  const imageModerator = createImageModerator(database, { classifier: imageClassifier });
+  const mediaStore = createMediaStore(database, { externalBackend: mediaStorage, imageModerator });
   rollbackMediaDeletes = mediaStore.discardDeletes;
   const serveLegal = legalPages(database, {
     trustProxy,
@@ -841,6 +844,7 @@ export function createApi(
           backupOffsite,
           guestBrowse: Boolean(guestBrowse),
           adminAlerts: Boolean(adminAlert),
+          imageModeration: imageModerator.mode,
         });
       }
 
@@ -979,8 +983,13 @@ export function createApi(
         if (request.headers['if-none-match'] === tag) return send(304);
         const unread =
           (me.notices?.filter(n => !n.read).length ?? 0) +
-          (authStore.hasAccount(me.id) ? safety.receipts(me.id).filter(r => !r.read).length : 0);
-        return send(200, { revision: tag, unread });
+          (authStore.hasAccount(me.id) ? safety.unreadReceiptsCount(me.id) : 0);
+        return send(200, {
+          revision: tag,
+          feedRev: schema.getFeedRev(),
+          memberRev: schema.getMemberRev(me.id),
+          unread,
+        });
       }
 
       if (endpoint === '/link-preview' && request.method === 'POST') {

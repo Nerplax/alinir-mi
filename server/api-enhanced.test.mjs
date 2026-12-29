@@ -1086,6 +1086,7 @@ test('Resend recovery email renders TR/EN HTML+text, /health reports safe servic
       backupOffsite: false,
       guestBrowse: false,
       adminAlerts: false,
+      imageModeration: 'hash',
     });
   } finally {
     await env.close();
@@ -3012,5 +3013,323 @@ test('Guest read-only browse mode: browse feed, detail, search, and media after 
     assert.equal(uploadRes.status, 403);
   } finally {
     await env.close();
+  }
+});
+
+test('Signup automatic email verification sends 6-digit code when opted in and verifies cleanly', async () => {
+  const deliveries = [];
+  const env = await startServer({
+    mailTransport: async mail => {
+      deliveries.push(mail);
+    },
+  });
+  try {
+    const guest = await env.api('/session', { method: 'POST' });
+    await env.api('/action', {
+      method: 'POST',
+      token: guest.body.token,
+      body: { type: 'acceptTerms', version: policyVersion, language: 'tr' },
+    });
+
+    const reg = await env.api('/action', {
+      method: 'POST',
+      token: guest.body.token,
+      body: {
+        type: 'account',
+        op: 'register',
+        email: 'autoverify@example.test',
+        name: 'Oto Doğrulama',
+        username: 'oto_dogrulama',
+        password: 'password1234',
+        language: 'tr',
+        sendVerifyEmail: true,
+      },
+    });
+    assert.equal(reg.status, 200);
+    assert.equal(reg.body.emailVerificationSent, true);
+    assert.equal(reg.body.state.me.account.emailVerified, undefined);
+    // Allow microtask delivery
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries[0].purpose, 'verify');
+    assert.equal(deliveries[0].email, 'autoverify@example.test');
+    assert.match(deliveries[0].code, /^\d{6}$/);
+
+    // Wrong code rejected
+    const bad = await env.api('/action', {
+      method: 'POST',
+      token: reg.body.token,
+      body: { type: 'account', op: 'emailVerifyFinish', code: '000000' === deliveries[0].code ? '999999' : '000000' },
+    });
+    assert.equal(bad.status, 400);
+
+    // Correct code verifies email
+    const ok = await env.api('/action', {
+      method: 'POST',
+      token: reg.body.token,
+      body: { type: 'account', op: 'emailVerifyFinish', code: deliveries[0].code },
+    });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.state.me.account.emailVerified, true);
+  } finally {
+    await env.close();
+  }
+});
+
+test('Scaling cache and /sync payload: /search and /rankings keep viewer privacy across cache hits and invalidate on writes', async () => {
+  const env = await startServer();
+  try {
+    const alice = await env.registerUser('ScaleAlice', 'scale-alice@example.test');
+    const bob = await env.registerUser('ScaleBob', 'scale-bob@example.test');
+    const carol = await env.registerUser('ScaleCarol', 'scale-carol@example.test');
+    const dave = await env.registerUser('ScaleDave', 'scale-dave@example.test');
+
+    const created = await env.api('/action', {
+      method: 'POST',
+      token: alice.token,
+      body: {
+        type: 'question',
+        question: {
+          product: 'Sony WH-1000XM5',
+          brand: 'Sony',
+          category: 'Elektronik',
+          subcategory: 'Kulaklık',
+          price: 12000,
+          question: 'Sony kulaklık alınır mı?',
+          details: 'Yolculuk için.',
+        },
+      },
+    });
+    const postId = created.body.createdId;
+
+    // Bob votes skip + adds a private defer note; Bob, Carol, Dave rate the product (3 raters for rankings)
+    await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      body: { type: 'vote', postId, choice: 'skip', round: 0 },
+    });
+    await env.api('/action', {
+      method: 'POST',
+      token: bob.token,
+      body: { type: 'defer', postId, round: 0, note: 'Sadece Bob görmeli' },
+    });
+    for (const user of [bob, carol, dave]) {
+      const rateRes = await env.api('/action', {
+        method: 'POST',
+        token: user.token,
+        body: { type: 'rating', postId, scores: { 'Ses kalitesi': 9 } },
+      });
+      assert.equal(rateRes.status, 200);
+    }
+
+    // First /search populates cache (for Bob) -> Bob sees his own vote & private defer note
+    const searchBob = await env.api('/search?category=Elektronik&sub=Kulakl%C4%B1k', { token: bob.token });
+    assert.equal(searchBob.status, 200);
+    assert.equal(searchBob.body.posts.length, 1);
+    assert.equal(searchBob.body.posts[0].votes[bob.id]?.deferred?.note, 'Sadece Bob görmeli');
+
+    // Second /search hits cache (for Carol) -> Carol MUST NOT see Bob's vote or private defer note
+    const searchCarol = await env.api('/search?category=Elektronik&sub=Kulakl%C4%B1k', { token: carol.token });
+    assert.equal(searchCarol.status, 200);
+    assert.equal(searchCarol.body.posts[0].votes[bob.id], undefined);
+    assert.equal(searchCarol.body.posts[0].voteSummary.skip, 1);
+
+    // /rankings hits cache cleanly and separates viewer votes/ratings
+    const rankBob = await env.api('/rankings?days=7&category=Elektronik&sub=Kulakl%C4%B1k', { token: bob.token });
+    const rankCarol = await env.api('/rankings?days=7&category=Elektronik&sub=Kulakl%C4%B1k', { token: carol.token });
+    assert.equal(rankBob.status, 200);
+    assert.equal(rankBob.body.entries.length, 1);
+    assert.equal(rankBob.body.entries[0].post.votes[bob.id]?.deferred?.note, 'Sadece Bob görmeli');
+    assert.equal(rankCarol.body.entries[0].post.votes[bob.id], undefined);
+
+    // New post in same subcategory invalidates feedRev & cache immediately
+    const created2 = await env.api('/action', {
+      method: 'POST',
+      token: carol.token,
+      body: {
+        type: 'question',
+        question: {
+          product: 'Bose QC Ultra',
+          brand: 'Bose',
+          category: 'Elektronik',
+          subcategory: 'Kulaklık',
+          price: 14000,
+          question: 'Bose alınır mı?',
+          details: '',
+        },
+      },
+    });
+    assert.equal(created2.status, 200);
+    const searchAfterWrite = await env.api('/search?category=Elektronik&sub=Kulakl%C4%B1k', { token: carol.token });
+    assert.equal(searchAfterWrite.body.posts.length, 2);
+
+    // /sync returns revision, feedRev, memberRev, and unread
+    const syncRes = await env.api('/sync', { token: alice.token });
+    assert.equal(syncRes.status, 200);
+    assert.equal(typeof syncRes.body.feedRev, 'number');
+    assert.equal(typeof syncRes.body.memberRev, 'number');
+    assert.equal(typeof syncRes.body.unread, 'number');
+    assert.ok(syncRes.body.feedRev >= 1);
+  } finally {
+    await env.close();
+  }
+});
+
+test('Image moderation blocks banned SHA-256 photo hashes across accounts and supports external classifier hook', async () => {
+  const adminKey = 'b'.repeat(64);
+  let classifierVerdict = { allowed: true };
+  let classifierCalls = 0;
+
+  const fixedPort = 4390 + Math.floor(Math.random() * 500);
+  const fixedOrigin = `http://127.0.0.1:${fixedPort}`;
+  const tempDir = await mkdtemp(join(tmpdir(), 'alinir-imgmod-'));
+  const dbPath = join(tempDir, 'test.sqlite');
+  const server = createApi(dbPath, {
+    demo: false,
+    requireAccount: true,
+    rateLimits: false,
+    pushTransport: null,
+    admin: { origin: fixedOrigin, key: adminKey },
+    imageClassifier: async () => {
+      classifierCalls++;
+      return classifierVerdict;
+    },
+  });
+  await new Promise(resolve => server.listen(fixedPort, '127.0.0.1', resolve));
+
+  const callApi = async (path, { method = 'GET', token, body } = {}) => {
+    const res = await fetch(`${fixedOrigin}${path}`, {
+      method,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+    return { status: res.status, body: parsed };
+  };
+
+  const register = async (name, email) => {
+    const s = await callApi('/session', { method: 'POST' });
+    await callApi('/action', {
+      method: 'POST',
+      token: s.body.token,
+      body: { type: 'acceptTerms', version: policyVersion, language: 'tr' },
+    });
+    const r = await callApi('/action', {
+      method: 'POST',
+      token: s.body.token,
+      body: { type: 'account', op: 'register', name, email, password: 'password1234' },
+    });
+    return { token: r.body.token, id: r.body.state.me.id };
+  };
+
+  const basicAuth = 'Basic ' + Buffer.from(`operator:${adminKey}`).toString('base64');
+
+  try {
+    // 1. /health reports external+hash mode
+    const health = await callApi('/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.body.imageModeration, 'external+hash');
+
+    const uploader = await register('Uploader', 'img-up@example.test');
+    const reporter = await register('Reporter', 'img-rep@example.test');
+    const reuploader = await register('Reuploader', 'img-reup@example.test');
+
+    // 2. External classifier rejects unsafe upload
+    classifierVerdict = { allowed: false, reason: 'nsfw' };
+    const rejectedUpload = await fetch(`${fixedOrigin}/media/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${uploader.token}`, 'Content-Type': 'application/octet-stream' },
+      body: Buffer.from(TINY_PNG_BASE64, 'base64'),
+    });
+    assert.equal(rejectedUpload.status, 400);
+    assert.ok(classifierCalls >= 1);
+
+    // 3. Allowed upload creates a post with a photo
+    classifierVerdict = { allowed: true };
+    const created = await callApi('/action', {
+      method: 'POST',
+      token: uploader.token,
+      body: {
+        type: 'question',
+        question: {
+          product: 'Moderation Test Camera',
+          brand: 'Canon',
+          category: 'Elektronik',
+          subcategory: 'Kamera',
+          price: 15000,
+          question: 'Kamera alınır mı?',
+          details: '',
+          photos: [TINY_PNG_BASE64],
+        },
+      },
+    });
+    assert.equal(created.status, 200);
+    const postId = created.body.createdId;
+
+    // 4. Reporter flags post as unsafe; admin blocks photos via block_photos
+    assert.equal(
+      (
+        await callApi('/action', {
+          method: 'POST',
+          token: reporter.token,
+          body: { type: 'report', subject: uploader.id, postId, reason: 'unsafe' },
+        })
+      ).status,
+      200,
+    );
+    const queue = await fetch(`${fixedOrigin}/admin`, { headers: { Authorization: basicAuth } });
+    const reportId = (await queue.text()).match(/&amp;id=([a-f0-9-]+)/)?.[1];
+    assert.ok(reportId);
+
+    const blockRes = await fetch(`${fixedOrigin}/admin`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        Authorization: basicAuth,
+        Origin: fixedOrigin,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ kind: 'report', operation: 'block_photos', id: reportId }).toString(),
+    });
+    assert.equal(blockRes.status, 303);
+
+    // 5. Another user trying to re-upload the exact same image (binary OR base64) is blocked by SHA-256 hash list
+    const reupBinary = await fetch(`${fixedOrigin}/media/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${reuploader.token}`, 'Content-Type': 'application/octet-stream' },
+      body: Buffer.from(TINY_PNG_BASE64, 'base64'),
+    });
+    assert.equal(reupBinary.status, 400);
+
+    const reupBase64 = await callApi('/action', {
+      method: 'POST',
+      token: reuploader.token,
+      body: {
+        type: 'question',
+        question: {
+          product: 'Reupload Item',
+          brand: 'Canon',
+          category: 'Elektronik',
+          subcategory: 'Kamera',
+          price: 15000,
+          question: 'Tekrar yüklenen görsel?',
+          details: '',
+          photos: [TINY_PNG_BASE64],
+        },
+      },
+    });
+    assert.equal(reupBase64.status, 400);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await rm(tempDir, { recursive: true, force: true });
   }
 });

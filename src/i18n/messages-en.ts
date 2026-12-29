@@ -1091,5 +1091,11 @@ export const english: Readonly<Record<string, string>> = {
   "Boş bırakırsan otomatik soru başlığı oluşturulur.": "Leave blank to auto-generate the question title.",
   "Daha fazla detay ekle": "Add more details",
   "İsteğe bağlı · not, marka, özellikler, süre": "Optional · note, brand, specs, timer",
-  "Marka (2. ürün)": "Brand (Product 2)"
+  "Marka (2. ürün)": "Brand (Product 2)",
+  "Doğrulama kodu e-posta adresine gönderildi. İstediğin zaman ayarlardan da doğrulayabilirsin.": "A verification code was sent to your email. You can also verify later in settings.",
+  "Kodu doğrula": "Verify code",
+  "E-posta adresin doğrulandı.": "Your email address is verified.",
+  "Bu görsel topluluk kurallarına aykırı olduğu için yüklenemiyor.": "This image cannot be uploaded because it violates community guidelines.",
+  "Bu görsel güvenlik filtresine takıldığı için yüklenemedi.": "This image could not be uploaded because it triggered the safety filter.",
+  "Görsel güvenlik kontrolü şu an yapılamadı. Biraz sonra tekrar dene.": "Image safety check is temporarily unavailable. Please try again shortly."
 };

@@ -109,6 +109,7 @@ export function createQueries({ database, safety, authStore, demo, requireAccoun
       AND p.id NOT IN (SELECT value FROM json_each($demoIds))
       AND idx.authorId NOT IN (SELECT value FROM json_each($excluded))
       AND ($category IS NULL OR idx.category = $category)
+      AND ($sub IS NULL OR idx.subcategory = $sub)
     ORDER BY idx.createdAt DESC, p.id DESC
     LIMIT $limit
   `);
@@ -121,10 +122,58 @@ export function createQueries({ database, safety, authStore, demo, requireAccoun
       AND p.id NOT IN (SELECT value FROM json_each($demoIds))
       AND idx.authorId NOT IN (SELECT value FROM json_each($excluded))
       AND ($category IS NULL OR idx.category = $category)
+      AND ($sub IS NULL OR idx.subcategory = $sub)
       AND ($since IS NULL OR idx.createdAt >= $since)
     ORDER BY idx.createdAt DESC, p.id DESC
     LIMIT $limit
   `);
+
+  const weeklyHelpfulPosts = database.prepare(`
+    SELECT p.id, p.data
+    FROM posts p
+    INNER JOIN post_index idx ON idx.postId = p.id
+    WHERE p.id IN (
+      SELECT postId
+      FROM entry_helpful_index
+      WHERE ($category IS NULL OR category = $category)
+      GROUP BY postId, entryId
+      HAVING COUNT(*) >= 2
+    )
+      AND NOT EXISTS (SELECT 1 FROM hidden_content WHERE post = p.id AND entry = '')
+      AND p.id NOT IN (SELECT value FROM json_each($demoIds))
+      AND idx.authorId NOT IN (SELECT value FROM json_each($excluded))
+    ORDER BY idx.createdAt DESC
+    LIMIT 60
+  `);
+
+  const QUERY_CACHE_MAX = 64;
+  const QUERY_CACHE_TTL_MS = 45_000;
+  const queryCache = new Map();
+
+  function getCachedQuery(cacheKey, now = Date.now()) {
+    const hit = queryCache.get(cacheKey);
+    if (!hit) return undefined;
+    if (hit.expiresAt <= now) {
+      queryCache.delete(cacheKey);
+      return undefined;
+    }
+    queryCache.delete(cacheKey);
+    queryCache.set(cacheKey, hit);
+    return hit.value;
+  }
+
+  function setCachedQuery(cacheKey, value, now = Date.now()) {
+    queryCache.delete(cacheKey);
+    queryCache.set(cacheKey, { value, expiresAt: now + QUERY_CACHE_TTL_MS });
+    if (queryCache.size > QUERY_CACHE_MAX) {
+      const oldest = queryCache.keys().next().value;
+      if (oldest !== undefined) queryCache.delete(oldest);
+    }
+  }
+
+  function exclusionCacheKey(excluded) {
+    return excluded.size ? [...excluded].sort().join(',') : '';
+  }
 
   const postsByProductKey = database.prepare(`
     SELECT p.id, p.data
@@ -506,86 +555,150 @@ export function createQueries({ database, safety, authStore, demo, requireAccoun
 
     const excluded = safety.excluded(me);
     const hidden = hiddenContent();
-    const textForFts = (parsed ? parsed.term : query) || requestText;
-    const ftsQuery = schema.buildFtsQuery(textForFts);
+    const feedRev = schema.getFeedRev();
+    const cacheKey =
+      'search|' +
+      feedRev +
+      '|' +
+      exclusionCacheKey(excluded) +
+      '|' +
+      JSON.stringify([
+        query,
+        requestText,
+        categoryParam ?? '',
+        sub,
+        brand,
+        minPrice ?? null,
+        budget ?? null,
+        minScore ?? null,
+        minRatings ?? null,
+        withPhotos,
+        kind ?? '',
+        features,
+        order,
+        questionOrder,
+        limit,
+      ]);
 
-    const rows = ftsQuery
-      ? searchIndexedWithFts.all({
-          $fts: ftsQuery,
-          $category: categoryParam ?? null,
-          $excluded: JSON.stringify([...excluded]),
-          $demoIds: excludedDemoIds,
-          $limit: 500,
-        })
-      : searchIndexedNoFts.all({
-          $category: categoryParam ?? null,
-          $since: null,
-          $excluded: JSON.stringify([...excluded]),
-          $demoIds: excludedDemoIds,
-          $limit: 500,
-        });
+    let base = getCachedQuery(cacheKey);
+    if (!base) {
+      const textForFts = (parsed ? parsed.term : query) || requestText;
+      const ftsQuery = schema.buildFtsQuery(textForFts);
 
-    const candidatePosts = rows.map(row => filterPost(JSON.parse(row.data), me.id, excluded, hidden.get(row.id)));
-    const candidateKeys = collectProductKeys(candidatePosts);
-    const photos = schema.loadGalleryPhotos({ productKeys: candidateKeys, excluded });
-    const index = modelIndex({ posts: candidatePosts, photos });
-    const filters = {
-      category: categoryParam,
-      sub,
-      keywords: parsed ? '' : query,
-      request: requestText || parsed?.term || '',
-      brand,
-      features,
-      minPrice,
-      budget,
-      minScore,
-      minRatings,
-      withPhotos,
-    };
-    const matchedModels = filteredModels(index.values(), filters, order);
-    const hasExtraFilters = Boolean(
-      brand || minPrice !== undefined || budget !== undefined || minScore !== undefined || minRatings !== undefined || withPhotos || features.length || parsed || requestText,
-    );
+      const rows = ftsQuery
+        ? searchIndexedWithFts.all({
+            $fts: ftsQuery,
+            $category: categoryParam ?? null,
+            $sub: sub || null,
+            $excluded: JSON.stringify([...excluded]),
+            $demoIds: excludedDemoIds,
+            $limit: 500,
+          })
+        : searchIndexedNoFts.all({
+            $category: categoryParam ?? null,
+            $sub: sub || null,
+            $since: null,
+            $excluded: JSON.stringify([...excluded]),
+            $demoIds: excludedDemoIds,
+            $limit: 500,
+          });
 
-    let matchedPosts;
-    if (!hasExtraFilters) {
-      matchedPosts = searchQuestions(candidatePosts, parsed?.term ?? query, categoryParam, sub);
-    } else {
-      const related = new Set(matchedModels.flatMap(m => m.posts.map(p => p.id)));
-      matchedPosts = candidatePosts.filter(
-        p => related.has(p.id) && (!withPhotos || photoPaths(p).length > 0 || photoPaths(p.contender).length > 0),
+      const rawById = new Map();
+      const candidatePosts = rows.map(row => {
+        const parsedRow = JSON.parse(row.data);
+        rawById.set(row.id, structuredClone(parsedRow));
+        return filterPost(parsedRow, '', excluded, hidden.get(row.id));
+      });
+      const candidateKeys = collectProductKeys(candidatePosts);
+      const photos = schema.loadGalleryPhotos({ productKeys: candidateKeys, excluded });
+      const index = modelIndex({ posts: candidatePosts, photos });
+      const filters = {
+        category: categoryParam,
+        sub,
+        keywords: parsed ? '' : query,
+        request: requestText || parsed?.term || '',
+        brand,
+        features,
+        minPrice,
+        budget,
+        minScore,
+        minRatings,
+        withPhotos,
+      };
+      const matchedModels = filteredModels(index.values(), filters, order);
+      const hasExtraFilters = Boolean(
+        brand || minPrice !== undefined || budget !== undefined || minScore !== undefined || minRatings !== undefined || withPhotos || features.length || parsed || requestText,
       );
+
+      let matchedPosts;
+      if (!hasExtraFilters) {
+        matchedPosts = searchQuestions(candidatePosts, parsed?.term ?? query, categoryParam, sub);
+      } else {
+        const related = new Set(matchedModels.flatMap(m => m.posts.map(p => p.id)));
+        matchedPosts = candidatePosts.filter(
+          p => related.has(p.id) && (!withPhotos || photoPaths(p).length > 0 || photoPaths(p.contender).length > 0),
+        );
+      }
+
+      if (kind === 'comparison') matchedPosts = matchedPosts.filter(p => !!p.contender);
+      else if (kind === 'poll') matchedPosts = matchedPosts.filter(p => !p.contender);
+
+      matchedPosts.sort((a, b) => {
+        switch (questionOrder) {
+          case 'En çok oy':
+            return participation(b) - participation(a) || b.createdAt - a.createdAt;
+          case 'En çok yorum':
+            return b.entries.length - a.entries.length || b.createdAt - a.createdAt;
+          case 'Fiyat artan':
+            return a.price - b.price || b.createdAt - a.createdAt;
+          case 'Fiyat azalan':
+            return b.price - a.price || b.createdAt - a.createdAt;
+          default:
+            return b.createdAt - a.createdAt;
+        }
+      });
+
+      const topModels = matchedModels.slice(0, limit);
+      const topPostIds = matchedPosts.slice(0, limit).map(p => p.id);
+      const modelKeys = new Set(topModels.map(m => m.key));
+      const keptRaw = new Map();
+      for (const id of topPostIds) {
+        if (rawById.has(id)) keptRaw.set(id, rawById.get(id));
+      }
+      for (const m of topModels) {
+        for (const p of m.posts ?? []) {
+          if (rawById.has(p.id)) keptRaw.set(p.id, rawById.get(p.id));
+        }
+      }
+      base = {
+        topModels,
+        topPostIds,
+        rawById: keptRaw,
+        photos: photos.filter(ph => modelKeys.has(productKey(ph.item))),
+        totalModels: matchedModels.length,
+        totalPosts: matchedPosts.length,
+      };
+      setCachedQuery(cacheKey, base);
     }
 
-    if (kind === 'comparison') matchedPosts = matchedPosts.filter(p => !!p.contender);
-    else if (kind === 'poll') matchedPosts = matchedPosts.filter(p => !p.contender);
-
-    matchedPosts.sort((a, b) => {
-      switch (questionOrder) {
-        case 'En çok oy':
-          return participation(b) - participation(a) || b.createdAt - a.createdAt;
-        case 'En çok yorum':
-          return b.entries.length - a.entries.length || b.createdAt - a.createdAt;
-        case 'Fiyat artan':
-          return a.price - b.price || b.createdAt - a.createdAt;
-        case 'Fiyat azalan':
-          return b.price - a.price || b.createdAt - a.createdAt;
-        default:
-          return b.createdAt - a.createdAt;
-      }
+    const projectFromRaw = id => {
+      const raw = base.rawById.get(id);
+      return raw ? projectPost(structuredClone(raw), me.id, excluded, hidden.get(id)) : null;
+    };
+    const slicedModels = base.topModels.map(m => {
+      const serialized = serializeModelPage(m, me.id);
+      serialized.posts = (m.posts ?? []).map(p => projectFromRaw(p.id)).filter(Boolean);
+      return serialized;
     });
-
-    const slicedModels = matchedModels.slice(0, limit).map(m => serializeModelPage(m, me.id));
-    const slicedPosts = matchedPosts.slice(0, limit).map(p => compactPost(structuredClone(p), me.id));
+    const slicedPosts = base.topPostIds.map(projectFromRaw).filter(Boolean);
     const modelPosts = slicedModels.flatMap(m => m.posts ?? []);
-    const modelKeys = new Set(slicedModels.map(m => m.key));
     return {
       models: slicedModels,
       posts: slicedPosts,
-      photos: photos.filter(ph => modelKeys.has(productKey(ph.item))),
+      photos: base.photos,
       people: loadPeopleForPosts([...slicedPosts, ...modelPosts], excluded),
-      totalModels: matchedModels.length,
-      totalPosts: matchedPosts.length,
+      totalModels: base.totalModels,
+      totalPosts: base.totalPosts,
     };
   }
 
@@ -610,82 +723,138 @@ export function createQueries({ database, safety, authStore, demo, requireAccoun
 
     const excluded = safety.excluded(me);
     const hidden = hiddenContent();
-    const rows = searchIndexedNoFts.all({
-      $category: categoryParam ?? null,
-      $since: null,
-      $excluded: JSON.stringify([...excluded]),
-      $demoIds: excludedDemoIds,
-      $limit: 1000,
-    });
-    const candidatePosts = rows.map(row => filterPost(JSON.parse(row.data), me.id, excluded, hidden.get(row.id)));
-    const candidateKeys = collectProductKeys(candidatePosts);
-    const photos = schema.loadGalleryPhotos({ productKeys: candidateKeys, excluded });
-    const models = modelIndex({ posts: candidatePosts, photos });
-    const since = Date.now() - days * 86_400_000;
-    const rankedRaw = rankProducts(
-      candidatePosts.filter(post => inCategory(post, categoryParam, sub) && normalize(post.brand ?? '').includes(normalize(brand))),
-      since,
-      criterion || undefined,
-    )
-      .filter(
-        ({ post, count, average, buyShare }) =>
-          (maxPrice === undefined || post.price <= maxPrice) &&
-          (minPrice === undefined || post.price >= minPrice) &&
-          (minRatings === undefined || count >= minRatings) &&
-          (minScore === undefined || average >= minScore) &&
-          (!onlyBuy || buyShare >= 0.5) &&
-          (!onlyPhotos || !!models.get(productKey(post))?.photos.length),
+    const feedRev = schema.getFeedRev();
+    const cacheKey =
+      'rankings|' +
+      feedRev +
+      '|' +
+      exclusionCacheKey(excluded) +
+      '|' +
+      JSON.stringify([
+        days,
+        categoryParam ?? '',
+        sub,
+        criterion,
+        brand,
+        sort,
+        minPrice ?? null,
+        maxPrice ?? null,
+        minScore ?? null,
+        minRatings ?? null,
+        onlyPhotos,
+        onlyBuy,
+      ]);
+
+    let base = getCachedQuery(cacheKey);
+    if (!base) {
+      const rows = searchIndexedNoFts.all({
+        $category: categoryParam ?? null,
+        $sub: sub || null,
+        $since: null,
+        $excluded: JSON.stringify([...excluded]),
+        $demoIds: excludedDemoIds,
+        $limit: 1000,
+      });
+      const rawById = new Map();
+      const candidatePosts = rows.map(row => {
+        const parsedRow = JSON.parse(row.data);
+        rawById.set(row.id, structuredClone(parsedRow));
+        return filterPost(parsedRow, '', excluded, hidden.get(row.id));
+      });
+      const candidateKeys = collectProductKeys(candidatePosts);
+      const photos = schema.loadGalleryPhotos({ productKeys: candidateKeys, excluded });
+      const models = modelIndex({ posts: candidatePosts, photos });
+      const since = Date.now() - days * 86_400_000;
+      const rankedRaw = rankProducts(
+        candidatePosts.filter(post => inCategory(post, categoryParam, sub) && normalize(post.brand ?? '').includes(normalize(brand))),
+        since,
+        criterion || undefined,
       )
-      .sort((a, b) => {
-        if (sort === 'Düşük fiyat') return a.post.price - b.post.price || b.rank - a.rank;
-        if (sort === 'Yüksek fiyat') return b.post.price - a.post.price || b.rank - a.rank;
-        if (sort === 'En çok değerlendirme') return b.count - a.count || b.rank - a.rank;
-        if (sort === 'En yeni') return b.post.createdAt - a.post.createdAt;
-        if (sort === 'Al desteği') return b.buyShare - a.buyShare || b.rank - a.rank;
-        return b.rank - a.rank || b.count - a.count;
-      })
-      .slice(0, 50);
+        .filter(
+          ({ post, count, average, buyShare }) =>
+            (maxPrice === undefined || post.price <= maxPrice) &&
+            (minPrice === undefined || post.price >= minPrice) &&
+            (minRatings === undefined || count >= minRatings) &&
+            (minScore === undefined || average >= minScore) &&
+            (!onlyBuy || buyShare >= 0.5) &&
+            (!onlyPhotos || !!models.get(productKey(post))?.photos.length),
+        )
+        .sort((a, b) => {
+          if (sort === 'Düşük fiyat') return a.post.price - b.post.price || b.rank - a.rank;
+          if (sort === 'Yüksek fiyat') return b.post.price - a.post.price || b.rank - a.rank;
+          if (sort === 'En çok değerlendirme') return b.count - a.count || b.rank - a.rank;
+          if (sort === 'En yeni') return b.post.createdAt - a.post.createdAt;
+          if (sort === 'Al desteği') return b.buyShare - a.buyShare || b.rank - a.rank;
+          return b.rank - a.rank || b.count - a.count;
+        })
+        .slice(0, 50);
 
-    const ranked = rankedRaw.map(entry => ({
-      ...entry,
-      post: compactPost(structuredClone(entry.post), me.id),
-    }));
-
-    const weeklyCandidateIds = new Set();
-    for (const p of candidatePosts) {
-      for (const e of p.entries) {
-        if (!e.helpful.length) continue;
-        weeklyCandidateIds.add(e.authorId);
-        for (const supporterId of e.helpful) weeklyCandidateIds.add(supporterId);
+      const helpfulRows = weeklyHelpfulPosts.all({
+        $category: categoryParam ?? null,
+        $excluded: JSON.stringify([...excluded]),
+        $demoIds: excludedDemoIds,
+      });
+      const weeklyCandidates = helpfulRows.map(row => {
+        const parsedRow = JSON.parse(row.data);
+        if (!rawById.has(row.id)) rawById.set(row.id, structuredClone(parsedRow));
+        return filterPost(parsedRow, '', excluded, hidden.get(row.id));
+      });
+      const weeklyCandidateIds = new Set();
+      for (const p of weeklyCandidates) {
+        for (const e of p.entries) {
+          if (!e.helpful.length) continue;
+          weeklyCandidateIds.add(e.authorId);
+          for (const supporterId of e.helpful) weeklyCandidateIds.add(supporterId);
+        }
       }
-    }
-    const weeklyPeople = schema.loadPublicPeople([...weeklyCandidateIds], excluded, excludedDemoIds);
-    const weekly = weeklyHelpfulAnswers({ posts: candidatePosts, people: weeklyPeople, me }).map(
-      ({ post, entry, reactions, createdAt }) => ({
-        postId: post.id,
-        product: post.product,
-        brand: post.brand,
-        category: post.category,
-        subcategory: post.subcategory,
-        question: post.question,
-        entry,
-        reactions,
-        createdAt,
-      }),
-    );
+      const weeklyPeople = schema.loadPublicPeople([...weeklyCandidateIds], excluded, excludedDemoIds);
+      const weekly = weeklyHelpfulAnswers({ posts: weeklyCandidates, people: weeklyPeople, me }).map(
+        ({ post, entry, reactions, createdAt }) => ({
+          postId: post.id,
+          product: post.product,
+          brand: post.brand,
+          category: post.category,
+          subcategory: post.subcategory,
+          question: post.question,
+          entry,
+          reactions,
+          createdAt,
+        }),
+      );
 
-    const weeklyPosts = [
-      ...new Map(
-        weekly
-          .map(w => candidatePosts.find(p => p.id === w.postId))
-          .filter(Boolean)
-          .map(p => [p.id, compactPost(structuredClone(p), me.id)]),
-      ).values(),
-    ];
+      const weeklyPostIds = [...new Set(weekly.map(w => w.postId))];
+      const keptRaw = new Map();
+      for (const r of rankedRaw) {
+        if (rawById.has(r.post.id)) keptRaw.set(r.post.id, rawById.get(r.post.id));
+      }
+      for (const id of weeklyPostIds) {
+        if (rawById.has(id)) keptRaw.set(id, rawById.get(id));
+      }
+
+      base = {
+        rankedMeta: rankedRaw.map(({ post, ...rest }) => ({ ...rest, postId: post.id })),
+        weekly,
+        weeklyPostIds,
+        rawById: keptRaw,
+      };
+      setCachedQuery(cacheKey, base);
+    }
+
+    const projectFromRaw = id => {
+      const raw = base.rawById.get(id);
+      return raw ? projectPost(structuredClone(raw), me.id, excluded, hidden.get(id)) : null;
+    };
+    const ranked = base.rankedMeta
+      .map(({ postId, ...rest }) => {
+        const post = projectFromRaw(postId);
+        return post ? { ...rest, post } : null;
+      })
+      .filter(Boolean);
+    const weeklyPosts = base.weeklyPostIds.map(projectFromRaw).filter(Boolean);
 
     return {
       entries: ranked,
-      weeklyAnswers: weekly,
+      weeklyAnswers: base.weekly,
       weeklyPosts,
       people: loadPeopleForPosts([...ranked.map(r => r.post), ...weeklyPosts], excluded),
     };
@@ -742,6 +911,7 @@ export function createQueries({ database, safety, authStore, demo, requireAccoun
       category && categories.includes(category)
         ? searchIndexedNoFts.all({
             $category: category,
+            $sub: null,
             $since: null,
             $excluded: JSON.stringify([...excluded]),
             $demoIds: excludedDemoIds,
@@ -789,6 +959,7 @@ export function createQueries({ database, safety, authStore, demo, requireAccoun
     for (const cat of touchedCategories) {
       for (const row of searchIndexedNoFts.all({
         $category: cat,
+        $sub: null,
         $since: null,
         $excluded: excludedJson,
         $demoIds: excludedDemoIds,

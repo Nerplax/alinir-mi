@@ -221,10 +221,17 @@ export function createSchema(database) {
     END;
   `);
 
-  // Safe migration: optional S3 object key column for offloaded media
+  // Safe migration: optional S3 object key & SHA-256 moderation hash columns for media
   const mediaCols = database.prepare('PRAGMA table_info(media)').all();
   if (!mediaCols.some(col => col.name === 'storageKey')) {
     database.exec('ALTER TABLE media ADD COLUMN storageKey TEXT');
+  }
+  if (!mediaCols.some(col => col.name === 'sha256')) {
+    database.exec('ALTER TABLE media ADD COLUMN sha256 TEXT');
+  }
+  const uploadCols = database.prepare('PRAGMA table_info(media_uploads)').all();
+  if (!uploadCols.some(col => col.name === 'sha256')) {
+    database.exec('ALTER TABLE media_uploads ADD COLUMN sha256 TEXT');
   }
 
   // Safe migration: unique username, pioneer flag, and featuredBadge columns on member_public

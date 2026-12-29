@@ -203,6 +203,20 @@ export function auditProdConfig(env = process.env) {
     push('adminAlert', 'Moderasyon E-posta Uyarısı', 'warn', 'ALINIR_ADMIN_ALERT_EMAIL tanımlı değil; şikâyetler yalnızca panelden görülür.', false);
   }
 
+  // 12. Image moderation strategy (hash blocklist + optional external classifier)
+  const imageModUrl = env.ALINIR_IMAGE_MODERATION_URL?.trim();
+  if (imageModUrl) {
+    try {
+      const parsed = new URL(imageModUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('protocol');
+      push('imageModeration', 'Görsel Moderasyon', 'ok', 'SHA-256 görsel yasak listesi + harici görsel tarayıcı aktif.', false);
+    } catch {
+      push('imageModeration', 'Görsel Moderasyon', 'fail', 'ALINIR_IMAGE_MODERATION_URL geçerli bir HTTP/HTTPS adresi olmalı.', false);
+    }
+  } else {
+    push('imageModeration', 'Görsel Moderasyon', 'ok', 'SHA-256 görsel yasak listesi aktif; büyüyünce harici tarayıcı (ALINIR_IMAGE_MODERATION_URL) bağlanabilir.', false);
+  }
+
   const summary = {
     ok: checks.filter(c => c.status === 'ok').length,
     warn: checks.filter(c => c.status === 'warn').length,

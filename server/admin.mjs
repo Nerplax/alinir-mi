@@ -10,7 +10,7 @@ const labels = {spam:'Spam',abuse:'Taciz',rights:'Hak ihlali',unsafe:'Güvenli o
   restored:'Geri açıldı',suspended:'Hesap askıda'};
 const auditLabels={hide:'İçerik gizlendi',unhide:'İçerik geri açıldı',suspend:'Hesap askıya alındı',
   restore:'Hesabın askısı kaldırıldı',dismiss:'Şikâyet kapatıldı',resolve:'Destek talebi kapatıldı',
-  hide_and_suspend:'İçerik gizlendi ve hesap askıya alındı'};
+  hide_and_suspend:'İçerik gizlendi ve hesap askıya alındı',block_photos:'Görseller kalıcı yasaklandı'};
 const idPattern = /^[a-z0-9-]{1,80}$/i;
 const pageSize = 100;
 
@@ -81,6 +81,7 @@ export function adminPanel(db, transaction, settings = {}, { mediaStore, onConte
     const commands=canHide ? [hidden?['unhide','İçeriği geri aç']:['hide','İçeriği gizle']] : [];
     const subjectExists=Boolean(findPerson.get(report.subject));
     if(canHide && !hidden && subjectExists && !ban) commands.push(['hide_and_suspend','Gizle ve hesabı askıya al']);
+    if(photos.length && mediaStore?.blockPhotoHashes) commands.push(['block_photos','Görselleri kalıcı yasakla']);
     if(subjectExists)commands.push(ban ? ['restore','Askıyı kaldır'] : ['suspend','Hesabı askıya al']);
     if(report.status==='open')commands.push(['dismiss','İşlem yapmadan kapat']);
     return '<section><h2>'+escape(labels[report.reason])+'</h2><p>'+escape(time(report.created))+' · '+escape(labels[report.status]??report.status)+
@@ -234,6 +235,12 @@ export function adminPanel(db, transaction, settings = {}, { mediaStore, onConte
         const sql=operation==='unhide'?'DELETE FROM hidden_content WHERE post=? AND entry=?':'INSERT OR IGNORE INTO hidden_content(post,entry) VALUES(?,?)';
         db.prepare(sql).run(report.post,report.entry);
         db.prepare('DELETE FROM push_outbox WHERE post=? AND receipt IS NULL').run(report.post);
+        if((operation==='hide'||operation==='hide_and_suspend') && ['unsafe','rights'].includes(report.reason)) {
+          const mediaIds=photoPaths(reportContent(report))
+            .filter(path=>/^\/media\/[a-z0-9-]{1,80}$/i.test(path))
+            .map(path=>path.slice(7));
+          if(mediaIds.length) mediaStore?.blockPhotoHashes?.(mediaIds, report.reason);
+        }
         if(operation==='hide_and_suspend'){
           if(findPerson.get(report.subject)){
             db.prepare('INSERT OR IGNORE INTO suspensions(subject) VALUES(?)').run(report.subject);
@@ -243,6 +250,21 @@ export function adminPanel(db, transaction, settings = {}, { mediaStore, onConte
         } else if(operation==='hide'){
           status='hidden';
         }
+        feedChanged=true;
+      }else if(operation==='block_photos'){
+        const mediaIds=photoPaths(reportContent(report))
+          .filter(path=>/^\/media\/[a-z0-9-]{1,80}$/i.test(path))
+          .map(path=>path.slice(7));
+        if(!mediaIds.length)throw new ApiError('Bildirilen içerikte görsel bulunamadı.',404);
+        mediaStore?.blockPhotoHashes?.(mediaIds, report.reason);
+        const row=findPost.get(report.post);
+        const post=row&&JSON.parse(row.data);
+        const ownsContent=report.post && (report.entry ? post?.entries.some(entry=>entry.id===report.entry&&entry.authorId===report.subject) : post?.authorId===report.subject);
+        if(ownsContent){
+          db.prepare('INSERT OR IGNORE INTO hidden_content(post,entry) VALUES(?,?)').run(report.post,report.entry);
+          db.prepare('DELETE FROM push_outbox WHERE post=? AND receipt IS NULL').run(report.post);
+        }
+        status='hidden';
         feedChanged=true;
       }else if(operation==='suspend'){
         if(!findPerson.get(report.subject))throw new ApiError('Hesap bulunamadı.',404);

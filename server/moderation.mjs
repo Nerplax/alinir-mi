@@ -8,7 +8,7 @@ const SPAM_SCAM_RE =
   /(?:deneme\s+bonusu|yatırımsız\s+bonus|canlı\s+bahis|illegal\s+bahis|casino\s+bonus|freespin\s+kazan|bedava\s+para\s+kazan|ibana\s+(?:para\s+)?(?:gönder|yolla)|whatsapp(?:'tan|tan)?\s+(?:yaz|ulaş).*kazan|t\.me\/[a-z0-9_]+.*(?:bonus|bahis|kazan|vip))/iu;
 
 const SEVERE_ABUSE_RE =
-  /(?<![\p{L}\p{N}_])(?:orospu(?:\s+çocu(?:ğ|g)u)?|amına\s*koy(?:ay[ıi]m|im|du[ğg]um)?|siktir(?:\s*git)?|sikik|piç\s+kurusu|götveren|pezevenk|kahpe|motherfucker|fuck\s+you|nigger|faggot)(?![\p{L}\p{N}_])/iu;
+  /(?<![\p{L}\p{N}_])(?:orospu(?:\s+çocu(?:ğ|g)u)?|amına\s*koy(?:ay[ıi]m|im|du[ğg]um)?|amk|aq|siktir(?:\s*git)?|sikik|sikeyim|sikerim|yarrak|yarak|piç(?:\s+kurusu)?|götveren|pezevenk|kahpe|motherfucker|fuck\s+you|nigger|faggot)(?![\p{L}\p{N}_])/iu;
 
 const REPEAT_CHAR_RE = /(.)\1{11,}/u;
 const URL_COUNT_RE = /https?:\/\/\S+/gi;
@@ -32,6 +32,7 @@ export function moderation(
     CREATE TABLE IF NOT EXISTS report_receipts(id TEXT PRIMARY KEY, reporter TEXT NOT NULL, reason TEXT NOT NULL,
       created INTEGER NOT NULL, status TEXT NOT NULL, reviewed INTEGER, read INTEGER NOT NULL DEFAULT 1);
     CREATE INDEX IF NOT EXISTS report_receipts_reporter ON report_receipts(reporter,created);
+    CREATE INDEX IF NOT EXISTS report_receipts_unread ON report_receipts(reporter,read);
     CREATE INDEX IF NOT EXISTS reports_target ON reports(post,entry,status);
     INSERT OR IGNORE INTO report_receipts(id,reporter,reason,created,status)
       SELECT id,reporter,reason,created,status FROM reports;
@@ -56,6 +57,7 @@ export function moderation(
   const allHidden=db.prepare('SELECT post,entry FROM hidden_content');
   const hidden=(post,entry='')=>!!findHidden.get(post,entry);
   const receipts=db.prepare('SELECT id,reason,created,status,reviewed,read FROM report_receipts WHERE reporter=? ORDER BY coalesce(reviewed,created) DESC LIMIT 100');
+  const unreadReceipts=db.prepare('SELECT COUNT(*) AS count FROM report_receipts WHERE reporter=? AND read=0');
   const markAll=db.prepare('UPDATE report_receipts SET read=1 WHERE reporter=? AND read=0');
   const markOne=db.prepare('UPDATE report_receipts SET read=1 WHERE reporter=? AND id=? AND read=0');
   const findBlockers=db.prepare('SELECT blockerId FROM profile_blocks WHERE blockedId=?');
@@ -179,6 +181,7 @@ export function moderation(
       ...row,read:!!row.read,status:row.status==='open'?'pending':
         ['dismiss','dismissed'].includes(row.status)?'closed':['restore','restored'].includes(row.status)?'restored':'acted',
     })),
+    unreadReceiptsCount:reporter=>unreadReceipts.get(reporter)?.count ?? 0,
     readReceipts:(reporter,id)=>id===undefined?markAll.run(reporter):typeof id==='string'&&markOne.run(reporter,id),
   };
 }

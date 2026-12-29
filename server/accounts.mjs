@@ -516,7 +516,12 @@ export function accounts(db, transaction, state, mailTransport, hooks = {}) {
         if (process.env.ALINIR_BETA_PIONEER !== '0') latest.pioneer = true;
         latest.onboardingPending = true;
         save(latest);
-        return rotate(latest, { recovery: code });
+        let emailVerificationSent = false;
+        if (action.sendVerifyEmail && emailProof.ready) {
+          emailProof.start(account(me.id), 'verify', action.language);
+          emailVerificationSent = true;
+        }
+        return rotate(latest, { recovery: code, ...(emailVerificationSent ? { emailVerificationSent: true } : {}) });
       });
     }
     if (action.op === 'login') {

@@ -202,7 +202,7 @@ export type AppState = { photos?: GalleryPhoto[]; posts: Post[]; people: Record<
 type Uploads = { photo?: string; photos?: string[]; removePhoto?: boolean };
 export type QuestionInput = Pick<Post, 'product' | 'category' | 'subcategory' | 'price' | 'priceInfo' | 'question' | 'details' | 'specs' | 'url' | 'image' | 'brand' | 'audience' | 'contender'> & Uploads & { consultationHours?:ConsultationHours; contenderPhoto?: string; contenderPhotos?: string[]; keepPhotos?: string[]; keepContenderPhotos?: string[] };
 export type EntryInput = Pick<Entry, 'text' | 'owns' | 'product' | 'price' | 'url' | 'brand' | 'parentId'> & Uploads;
-export type AccountAction = { type: 'account'; language?: 'tr'|'en'; op: 'register' | 'login' | 'reset' | 'logout' | 'delete' | 'changePassword' | 'googleStart' | 'googleFinish' | 'appleStart' | 'appleFinish' | 'emailVerifyStart' | 'emailVerifyFinish' | 'emailResetStart' | 'emailResetFinish'; email?: string; password?: string; currentPassword?: string; code?: string; name?: string; username?: string; challenge?: string; redirectUri?: string };
+export type AccountAction = { type: 'account'; language?: 'tr'|'en'; op: 'register' | 'login' | 'reset' | 'logout' | 'delete' | 'changePassword' | 'googleStart' | 'googleFinish' | 'appleStart' | 'appleFinish' | 'emailVerifyStart' | 'emailVerifyFinish' | 'emailResetStart' | 'emailResetFinish'; email?: string; password?: string; currentPassword?: string; code?: string; name?: string; username?: string; challenge?: string; redirectUri?: string; sendVerifyEmail?: boolean };
 export type Action =
   | AccountAction
   | {type:"acceptTerms"; version:string; language:"tr"|"en"}

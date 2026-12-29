@@ -312,7 +312,13 @@ export function AuthForm({
                 email,
                 password,
                 name,
-                ...(mode === 'register' ? { username: normalizeUsername(username) } : {}),
+                ...(mode === 'register'
+                  ? {
+                      username: normalizeUsername(username),
+                      language: currentLanguage(),
+                      ...(me.emailRecoveryReady ? { sendVerifyEmail: true } : {}),
+                    }
+                  : {}),
                 code,
               })
             }

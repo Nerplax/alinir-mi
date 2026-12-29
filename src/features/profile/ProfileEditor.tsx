@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, Switch, Text, View } from 'react-native';
-import { Check, Shapes, UserRound } from 'lucide-react-native';
+import { Check, Mail, Shapes, UserRound } from 'lucide-react-native';
 import { ageGroups, categories, genders, type Profile } from '../../../shared/model';
 import { normalizeUsername, usernameCooldownRemainingDays } from '../../../shared/username';
 import { Choices } from '../../components/ChoiceGroup';
@@ -10,13 +10,16 @@ import {
   Button,
   CategoryIcon,
   Field,
+  SectionHeading,
   SettingsGroup,
   SettingsInsetDivider,
   SettingsRow,
   SettingsSectionLabel,
+  SurfaceCard,
 } from '../../components/ui';
+import { useToast } from '../../components/Toast';
 import { useTheme } from '../../design/theme';
-import { t } from '../../i18n/locale';
+import { currentLanguage, t } from '../../i18n/locale';
 import type { CheckUsername, Perform } from '../../services/connection';
 import { alphabetic, PickerRow } from '../discovery/CatalogPicker';
 
@@ -36,9 +39,11 @@ export function ProfileEditor({
   intro?: boolean;
 }) {
   const { color, layout } = useTheme();
+  const toast = useToast();
   const [name, setName] = useState(me.name);
   const [username, setUsername] = useState(me.username ?? '');
   const [usernameValid, setUsernameValid] = useState(true);
+  const [verifyCode, setVerifyCode] = useState('');
   const [gender, setGender] = useState(me.gender);
   const [age, setAge] = useState(me.age);
   const [interests, setInterests] = useState(me.interests);
@@ -107,8 +112,8 @@ export function ProfileEditor({
               {t('Kullanıcı adını şimdi belirleyebilir veya tercihlerini istediğin zaman profilden değiştirebilirsin.')}
             </Text>
             <View style={{ gap: 8 }}>
-              <SettingsSectionLabel>{t('Profil')}</SettingsSectionLabel>
-              <SettingsGroup style={{ padding: 14, gap: 14 }}>
+              <SectionHeading>{t('Profil')}</SectionHeading>
+              <SurfaceCard style={{ gap: 14 }}>
                 <Field icon={UserRound} label={t('İsim')} value={name} onChangeText={setName} maxLength={40} />
                 <UsernameField
                   value={username}
@@ -119,8 +124,51 @@ export function ProfileEditor({
                   onValidityChange={setUsernameValid}
                   showCooldownHint
                 />
-              </SettingsGroup>
+              </SurfaceCard>
             </View>
+            {me.account?.provider === 'password' && me.emailRecoveryReady && !me.account.emailVerified && (
+              <SurfaceCard style={{ gap: 10 }}>
+                <SectionHeading icon={Mail}>{t('E-postayı doğrula')}</SectionHeading>
+                <Text style={layout.small}>
+                  {t('Doğrulama kodu e-posta adresine gönderildi. İstediğin zaman ayarlardan da doğrulayabilirsin.')}
+                </Text>
+                <Field
+                  label={t('6 haneli doğrulama kodu')}
+                  placeholder="000000"
+                  value={verifyCode}
+                  onChangeText={setVerifyCode}
+                  keyboardType="number-pad"
+                  autoComplete="one-time-code"
+                  textContentType="oneTimeCode"
+                  autoCorrect={false}
+                  maxLength={8}
+                />
+                <View style={layout.row}>
+                  <View style={layout.flex}>
+                    <Button
+                      title={t('Kodu doğrula')}
+                      disabled={busy || verifyCode.replace(/\D/g, '').length < 6}
+                      onPress={async () => {
+                        Keyboard.dismiss();
+                        const reply = await perform({ type: 'account', op: 'emailVerifyFinish', code: verifyCode });
+                        if (reply?.state?.me.account?.emailVerified || reply?.me?.account?.emailVerified) {
+                          setVerifyCode('');
+                          toast(t('E-posta adresin doğrulandı.'));
+                        }
+                      }}
+                    />
+                  </View>
+                  <Button
+                    kind="secondary"
+                    title={t('Kodu tekrar iste')}
+                    disabled={busy}
+                    onPress={() =>
+                      void perform({ type: 'account', op: 'emailVerifyStart', email: '', language: currentLanguage() })
+                    }
+                  />
+                </View>
+              </SurfaceCard>
+            )}
           </>
         ) : (
           <View style={{ gap: 8 }}>

@@ -130,15 +130,17 @@ export function createS3ObjectBackend(settings) {
   };
 }
 
-export function createMediaStore(database, { externalBackend } = {}) {
+export function createMediaStore(database, { externalBackend, imageModerator } = {}) {
   const backend = externalBackend ?? (() => {
     const settings = s3MediaSettings();
     return settings ? createS3ObjectBackend(settings) : null;
   })();
 
-  const insertMedia = database.prepare('INSERT INTO media (id, postId, entryId, bytes, storageKey) VALUES (?,?,?,?,?)');
-  const selectMedia = database.prepare('SELECT bytes, postId, entryId, storageKey FROM media WHERE id=?');
-  const selectMediaMeta = database.prepare('SELECT postId, entryId, storageKey FROM media WHERE id=?');
+  const insertMedia = database.prepare(
+    'INSERT INTO media (id, postId, entryId, bytes, storageKey, sha256) VALUES (?,?,?,?,?,?)',
+  );
+  const selectMedia = database.prepare('SELECT bytes, postId, entryId, storageKey, sha256 FROM media WHERE id=?');
+  const selectMediaMeta = database.prepare('SELECT postId, entryId, storageKey, sha256 FROM media WHERE id=?');
   const selectByOwner = database.prepare('SELECT id, storageKey FROM media WHERE id=? AND postId=?');
   const selectByPost = database.prepare('SELECT id, storageKey FROM media WHERE postId=?');
   const selectByPostEntry = database.prepare('SELECT id, storageKey FROM media WHERE postId=? AND entryId=?');
@@ -147,10 +149,10 @@ export function createMediaStore(database, { externalBackend } = {}) {
   const deleteByPostEntry = database.prepare('DELETE FROM media WHERE postId=? AND entryId=?');
 
   const insertUpload = database.prepare(
-    'INSERT INTO media_uploads (id, ownerId, bytes, storageKey, createdAt) VALUES (?, ?, ?, ?, ?)',
+    'INSERT INTO media_uploads (id, ownerId, bytes, storageKey, sha256, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
   );
   const selectUpload = database.prepare(
-    'SELECT id, bytes, storageKey, createdAt FROM media_uploads WHERE id = ? AND ownerId = ?',
+    'SELECT id, bytes, storageKey, sha256, createdAt FROM media_uploads WHERE id = ? AND ownerId = ?',
   );
   const deleteUpload = database.prepare('DELETE FROM media_uploads WHERE id = ? AND ownerId = ?');
   const selectUploadsByOwner = database.prepare('SELECT id, storageKey FROM media_uploads WHERE ownerId = ?');
@@ -160,15 +162,25 @@ export function createMediaStore(database, { externalBackend } = {}) {
 
   const pendingDeletes = [];
 
-  async function stageUploads(buffers) {
+  async function stageUploads(buffers, hashes = []) {
     if (!backend || !buffers.length) {
-      return buffers.map(bytes => ({ bytes, storageKey: null }));
+      return buffers.map((bytes, idx) => ({
+        bytes,
+        storageKey: null,
+        sha256: hashes[idx] ?? (imageModerator ? imageModerator.hashBytes(bytes) : sha256Hex(bytes)),
+      }));
     }
     const staged = [];
-    for (const bytes of buffers) {
+    for (let i = 0; i < buffers.length; i++) {
+      const bytes = buffers[i];
       const id = randomUUID();
       const storageKey = await backend.put(`${id}.jpg`, bytes);
-      staged.push({ id, bytes: Buffer.alloc(0), storageKey });
+      staged.push({
+        id,
+        bytes: Buffer.alloc(0),
+        storageKey,
+        sha256: hashes[i] ?? (imageModerator ? imageModerator.hashBytes(bytes) : sha256Hex(bytes)),
+      });
     }
     return staged;
   }
@@ -178,6 +190,9 @@ export function createMediaStore(database, { externalBackend } = {}) {
    * only transmits lightweight upload:<uuid> tokens instead of megabytes of base64 JSON.
    */
   async function createBinaryUpload(ownerId, jpegBuffer) {
+    const screened = imageModerator
+      ? await imageModerator.screenBuffer(jpegBuffer, { ownerId })
+      : { hash: sha256Hex(jpegBuffer) };
     const cutoff = Date.now() - UPLOAD_TTL_MS;
     if (backend) {
       for (const stale of selectExpiredUploads.all(cutoff)) {
@@ -193,7 +208,7 @@ export function createMediaStore(database, { externalBackend } = {}) {
       storageKey = await backend.put(`${id}.jpg`, jpegBuffer);
       storedBytes = Buffer.alloc(0);
     }
-    insertUpload.run(id, ownerId, storedBytes, storageKey, Date.now());
+    insertUpload.run(id, ownerId, storedBytes, storageKey, screened.hash, Date.now());
     await flushDeletes();
     return `upload:${id}`;
   }
@@ -209,6 +224,7 @@ export function createMediaStore(database, { externalBackend } = {}) {
     const items = list ?? (legacy === undefined || legacy === '' ? [] : [legacy]);
     const resolved = [];
     const rawBase64 = [];
+    const rawHashes = [];
     const base64Positions = [];
 
     for (let i = 0; i < items.length; i++) {
@@ -219,22 +235,32 @@ export function createMediaStore(database, { externalBackend } = {}) {
         if (!row || Date.now() - row.createdAt > UPLOAD_TTL_MS) {
           throw new ApiError('Yüklenen fotoğrafın süresi doldu. Fotoğrafı tekrar seç.');
         }
+        const uploadHash = row.sha256 || (row.bytes?.length ? sha256Hex(row.bytes) : null);
+        if (uploadHash && imageModerator?.isHashBlocked(uploadHash)) {
+          throw new ApiError('Bu görsel topluluk kurallarına aykırı olduğu için yüklenemiyor.', 400);
+        }
         resolved.push({
           id: row.id,
           bytes: row.bytes,
           storageKey: row.storageKey ?? null,
+          sha256: uploadHash,
           claimUploadId: row.id,
           ownerId,
         });
       } else {
-        rawBase64.push(await preparePhoto(item));
+        const bytes = await preparePhoto(item);
+        const screened = imageModerator
+          ? await imageModerator.screenBuffer(bytes, { ownerId })
+          : { hash: sha256Hex(bytes) };
+        rawBase64.push(bytes);
+        rawHashes.push(screened.hash);
         base64Positions.push(i);
         resolved.push(null);
       }
     }
 
     if (rawBase64.length) {
-      const staged = await stageUploads(rawBase64);
+      const staged = await stageUploads(rawBase64, rawHashes);
       for (let j = 0; j < staged.length; j++) {
         resolved[base64Positions[j]] = staged[j];
       }
@@ -247,11 +273,16 @@ export function createMediaStore(database, { externalBackend } = {}) {
     const id = (isStaged && upload.id) || randomUUID();
     const bytes = isStaged ? upload.bytes : upload;
     const storageKey = isStaged ? upload.storageKey ?? null : null;
+    const sha256 = isStaged
+      ? upload.sha256 ?? (bytes?.length ? sha256Hex(bytes) : null)
+      : bytes?.length
+        ? sha256Hex(bytes)
+        : null;
     if (isStaged && upload.claimUploadId) {
       const removed = deleteUpload.run(upload.claimUploadId, upload.ownerId);
       if (!removed.changes) throw new ApiError('Yüklenen fotoğraf daha önce kullanıldı. Fotoğrafı tekrar seç.', 409);
     }
-    insertMedia.run(id, postId, entryId, bytes, storageKey);
+    insertMedia.run(id, postId, entryId, bytes, storageKey, sha256);
     return '/media/' + id;
   }
 
@@ -352,6 +383,18 @@ export function createMediaStore(database, { externalBackend } = {}) {
     return { bytes: item.bytes, postId: item.postId, entryId: item.entryId };
   }
 
+  function blockPhotoHashes(mediaIds, reason = 'unsafe') {
+    if (!imageModerator || !Array.isArray(mediaIds)) return 0;
+    let blocked = 0;
+    for (const id of mediaIds) {
+      const row = selectMedia.get(id);
+      if (!row) continue;
+      const hash = row.sha256 || (row.bytes?.length ? sha256Hex(row.bytes) : null);
+      if (hash && imageModerator.blockHash(hash, reason)) blocked++;
+    }
+    return blocked;
+  }
+
   return {
     externalEnabled: !!backend,
     stageUploads,
@@ -370,5 +413,6 @@ export function createMediaStore(database, { externalBackend } = {}) {
     readPhotoMeta,
     signedUrl,
     readPhoto,
+    blockPhotoHashes,
   };
 }
