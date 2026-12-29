@@ -83,6 +83,38 @@ type DemoStore = {
   photos: GalleryPhoto[];
 };
 
+const SEED_PRODUCT_PHOTOS: Record<string, { image: string; contenderImage?: string }> = {
+  'studio-anc': { image: '/demo-products/studio-anc.jpg' },
+  'sony-vs-bose': {
+    image: '/demo-products/sony-xm5.jpg',
+    contenderImage: '/demo-products/bose-qc-ultra.jpg',
+  },
+  'metro-backpack': { image: '/demo-products/metro-backpack.jpg' },
+  'brew-mini': { image: '/demo-products/brew-mini.jpg' },
+  'ink-line': { image: '/demo-products/ink-line.jpg' },
+  'vista-14': { image: '/demo-products/vista-14.jpg' },
+  'trail-2': { image: '/demo-products/trail-2.jpg' },
+};
+
+function applySeedPhotos(posts: Post[]) {
+  let changed = false;
+  for (const post of posts) {
+    const spec = SEED_PRODUCT_PHOTOS[post.id];
+    if (!spec) continue;
+    if (!post.image) {
+      post.image = spec.image;
+      post.images = [spec.image];
+      changed = true;
+    }
+    if (spec.contenderImage && post.contender && !post.contender.image) {
+      post.contender.image = spec.contenderImage;
+      post.contender.images = [spec.contenderImage];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 function createSeedStore(now = Date.now()): DemoStore {
   const communityMembers: [string, string, string, Category[]][] = [
     ['deniz', 'Deniz K.', 'deniz_k', ['Elektronik', 'Spor ve Outdoor']],
@@ -493,6 +525,8 @@ function createSeedStore(now = Date.now()): DemoStore {
     }),
   ];
 
+  applySeedPhotos(posts);
+
   return {
     accepted: false,
     activeId: DEMO_REVIEWER_ID,
@@ -509,6 +543,7 @@ function loadStore(): DemoStore {
     if (raw) {
       const parsed = JSON.parse(raw) as DemoStore;
       if (parsed && parsed.profiles && Array.isArray(parsed.posts) && parsed.profiles[parsed.activeId]) {
+        if (applySeedPhotos(parsed.posts)) saveStore(parsed);
         return parsed;
       }
     }
