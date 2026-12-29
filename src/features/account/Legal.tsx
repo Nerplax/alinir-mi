@@ -13,16 +13,17 @@ import {
   Tag,
   ThumbsUp,
 } from 'lucide-react-native';
-import { policyTitles, policyVersion, type PolicyKind } from '../../../shared/policy';
+import { policyText, policyTitles, policyVersion, type PolicyKind } from '../../../shared/policy';
 import { currentLanguage } from '../../i18n/locale';
 import { Button, Field, IconButton, LinkButton, SectionTitle, SettingsRow } from '../../components/ui';
 import { Sheet } from '../../components/Sheet';
 import { strongFace, useTheme, useThemedStyles, type Palette } from '../../design/theme';
-import { apiAddress, type Perform } from '../../services/connection';
+import { apiAddress, isStandaloneDemoMode, type Perform } from '../../services/connection';
 import type { AppState } from '../../../shared/model';
 
 export function LegalLinks({ compact = false }: { compact?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [viewing, setViewing] = useState<PolicyKind>();
   const { layout, color } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const lang = currentLanguage();
@@ -31,22 +32,46 @@ export function LegalLinks({ compact = false }: { compact?: boolean }) {
     ? ['terms', 'privacy', 'rules', 'deletion']
     : ['terms', 'privacy', 'rules', 'deletion', 'support'];
 
+  const openPolicy = (kind: PolicyKind) => {
+    if (isStandaloneDemoMode) {
+      setViewing(kind);
+      return;
+    }
+    void Linking.openURL(apiAddress + '/legal/' + kind + '?lang=' + lang).catch(() => {});
+  };
+
+  const sheet = viewing ? (
+    <Sheet title={policyTitles[lang][viewing]} close={() => setViewing(undefined)}>
+      <View style={layout.stack}>
+        {policyText[lang][viewing].map((paragraph, idx) => (
+          <Text key={idx} style={layout.body}>
+            {paragraph}
+          </Text>
+        ))}
+        <Text style={layout.small}>{(en ? 'Version ' : 'Sürüm ') + policyVersion}</Text>
+      </View>
+    </Sheet>
+  ) : null;
+
   if (compact) {
     return (
-      <View style={styles.compactLinks}>
-        {kinds.map(kind => (
-          <Pressable
-            key={kind}
-            accessibilityRole="link"
-            accessibilityLabel={policyTitles[lang][kind]}
-            onPress={() => void Linking.openURL(apiAddress + '/legal/' + kind + '?lang=' + lang).catch(() => {})}
-            style={({ pressed }) => [styles.inlineLink, pressed && { opacity: 0.65 }]}
-          >
-            <Text style={styles.inlineLinkText}>{policyTitles[lang][kind]}</Text>
-            <ExternalLink size={12} color={color.primary} />
-          </Pressable>
-        ))}
-      </View>
+      <>
+        <View style={styles.compactLinks}>
+          {kinds.map(kind => (
+            <Pressable
+              key={kind}
+              accessibilityRole="link"
+              accessibilityLabel={policyTitles[lang][kind]}
+              onPress={() => openPolicy(kind)}
+              style={({ pressed }) => [styles.inlineLink, pressed && { opacity: 0.65 }]}
+            >
+              <Text style={styles.inlineLinkText}>{policyTitles[lang][kind]}</Text>
+              <ExternalLink size={12} color={color.primary} />
+            </Pressable>
+          ))}
+        </View>
+        {sheet}
+      </>
     );
   }
 
@@ -59,9 +84,14 @@ export function LegalLinks({ compact = false }: { compact?: boolean }) {
         onPress={() => setOpen(!open)}
       />
       {open &&
-        kinds.map(kind => (
-          <LinkButton key={kind} title={policyTitles[lang][kind]} url={apiAddress + '/legal/' + kind + '?lang=' + lang} />
-        ))}
+        kinds.map(kind =>
+          isStandaloneDemoMode ? (
+            <Button key={kind} kind="secondary" title={policyTitles[lang][kind]} onPress={() => setViewing(kind)} />
+          ) : (
+            <LinkButton key={kind} title={policyTitles[lang][kind]} url={apiAddress + '/legal/' + kind + '?lang=' + lang} />
+          ),
+        )}
+      {sheet}
     </View>
   );
 }

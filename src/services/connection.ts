@@ -10,6 +10,20 @@ import { deleteQuestionDraft } from '../features/questions/questionDraft';
 import { questionIdFromPath } from '../../shared/questionLinks';
 import { isOptimisticAction, replayOptimisticActions } from './optimistic';
 import { applyDeltaReply, mergeBootstrapState, mergePartialData } from './stateMerge';
+import {
+  demoCheckUsername,
+  demoConnect,
+  demoFetchCollection,
+  demoFetchMember,
+  demoFetchPost,
+  demoFetchProductDetail,
+  demoFetchRankings,
+  demoFetchSearch,
+  demoPerform,
+  demoReadFeed,
+} from './demoBackend';
+
+export const isStandaloneDemoMode = process.env.EXPO_PUBLIC_DEMO_MODE === '1';
 
 const tokenKey = 'alinir-mi.session';
 const draftOwnerKey = 'alinir-mi.draft-owner';
@@ -23,6 +37,7 @@ const sharedWebOrigin =
     : undefined;
 const api =
   process.env.EXPO_PUBLIC_API_URL ||
+  (isStandaloneDemoMode && Platform.OS === 'web' && globalThis.location?.origin) ||
   sharedWebOrigin ||
   `http://${hostname || (Platform.OS === 'android' ? '10.0.2.2' : 'localhost')}:${process.env.EXPO_PUBLIC_API_PORT || '4311'}`;
 
@@ -367,8 +382,9 @@ export type Perform = (action: Action) => Promise<Reply | null>;
 
 type PendingOptimistic = { id: number; action: Action };
 
-const MIN_SYNC_MS = 10_000;
-const MAX_SYNC_MS = 30_000;
+const MIN_SYNC_MS = 15_000;
+const MAX_SYNC_MS = 60_000;
+const BACKGROUND_FEED_REFRESH_COOLDOWN_MS = 60_000;
 
 export function useConnection() {
   const [welcome, setWelcome] = useState(false);
@@ -391,6 +407,9 @@ export function useConnection() {
   const revision = useRef('');
   const reading = useRef(false);
   const unchangedStreak = useRef(0);
+  const lastSyncMeta = useRef<{ memberRev?: number; unread?: number; lastBootstrapAt: number }>({
+    lastBootstrapAt: 0,
+  });
 
   const publishState = useCallback((authoritative: AppState | undefined) => {
     confirmedState.current = authoritative;
@@ -418,12 +437,27 @@ export function useConnection() {
       revision.current = '';
       optimisticQueue.current = [];
       unchangedStreak.current = 0;
+      lastSyncMeta.current = { lastBootstrapAt: 0 };
       const epoch = identityEpoch.current;
       blockingCount.current++;
       setBusy(true);
       setError('');
       let stored: string | null = null;
       try {
+        if (isStandaloneDemoMode) {
+          const demo = demoConnect(accepted);
+          if (epoch !== identityEpoch.current) return;
+          if (!demo) {
+            setWelcome(true);
+            return;
+          }
+          session.current = demo.token;
+          setMediaToken(demo.token);
+          setWelcome(false);
+          setDraftOwner(undefined);
+          publishState(demo.state);
+          return;
+        }
         stored = await loadToken();
         if (stored) {
           try {
@@ -506,6 +540,20 @@ export function useConnection() {
           if (epoch !== identityEpoch.current || !session.current) return null;
           refreshId.current++;
           try {
+            if (isStandaloneDemoMode) {
+              const reply = demoPerform(action);
+              if (epoch !== identityEpoch.current) return null;
+              if (optId !== undefined) {
+                optimisticQueue.current = optimisticQueue.current.filter(entry => entry.id !== optId);
+              }
+              if (reply.token) {
+                session.current = reply.token;
+                setMediaToken(reply.token);
+                setRecovery(reply.recovery ?? '');
+              }
+              publishState(reply.state);
+              return reply;
+            }
             const previousOwner =
               action.type === 'account' && action.op === 'delete'
                 ? await offlineOwner(session.current)
@@ -571,25 +619,50 @@ export function useConnection() {
       reading.current = true;
       const id = ++refreshId.current;
       try {
+        if (isStandaloneDemoMode) {
+          const demo = demoConnect(false);
+          if (id === refreshId.current && demo?.state) publishState(demo.state);
+          return;
+        }
         if (Platform.OS === 'web' && (await loadToken()) !== session.current) {
           await connect();
           return;
         }
         // Lightweight /sync probe avoids any payload transfer when nothing changed.
         if (!forceFull && revision.current) {
-          const sync = await rawRequest<{ revision: string; unread: number }>('/sync', {
+          const sync = await rawRequest<{
+            revision: string;
+            feedRev?: number;
+            memberRev?: number;
+            unread: number;
+          }>('/sync', {
             token: session.current,
             etag: revision.current,
           });
           if (id !== refreshId.current) return;
           if (sync.data === null) {
-            unchangedStreak.current = Math.min(unchangedStreak.current + 1, 4);
+            unchangedStreak.current = Math.min(unchangedStreak.current + 1, 3);
             return;
           }
+          const personalChanged =
+            sync.data.memberRev === undefined ||
+            sync.data.memberRev !== lastSyncMeta.current.memberRev ||
+            sync.data.unread !== lastSyncMeta.current.unread;
+          const cooledDown = Date.now() - lastSyncMeta.current.lastBootstrapAt >= BACKGROUND_FEED_REFRESH_COOLDOWN_MS;
+          if (!personalChanged && !cooledDown) {
+            unchangedStreak.current = Math.min(unchangedStreak.current + 1, 3);
+            return;
+          }
+          lastSyncMeta.current = {
+            memberRev: sync.data.memberRev,
+            unread: sync.data.unread,
+            lastBootstrapAt: Date.now(),
+          };
         }
         const reply = await request('/bootstrap', session.current, undefined, forceFull ? '' : revision.current);
         if (id === refreshId.current && reply?.state) {
           revision.current = reply.revision ?? '';
+          lastSyncMeta.current.lastBootstrapAt = Date.now();
           unchangedStreak.current = 0;
           publishState(mergeBootstrapState(confirmedState.current, reply.state, forceFull));
         }
@@ -606,6 +679,11 @@ export function useConnection() {
 
   const readFeed: ReadFeed = useCallback(
     async (view, cursor, signal, kind) => {
+      if (isStandaloneDemoMode) {
+        const page = demoReadFeed(view, cursor, kind);
+        mergeSlice({ posts: page.posts, people: page.people });
+        return page;
+      }
       const query = new URLSearchParams({ view, includePeople: '1' });
       if (cursor) query.set('cursor', cursor);
       if (kind) query.set('kind', kind);
@@ -620,6 +698,7 @@ export function useConnection() {
   );
 
   const checkUsername: CheckUsername = useCallback(async (raw, signal) => {
+    if (isStandaloneDemoMode) return demoCheckUsername(raw);
     if (!session.current) return { available: false, normalized: '', reason: 'Oturum bulunamadı.' };
     const { data } = await rawRequest<UsernameAvailability>(
       `/username-available?u=${encodeURIComponent(raw)}`,
@@ -629,6 +708,9 @@ export function useConnection() {
   }, []);
 
   const fetchLinkPreview: FetchLinkPreview = useCallback(async rawUrl => {
+    if (isStandaloneDemoMode) {
+      throw new RequestError('Web önizleme modunda linkten otomatik okuma kapalı; ürün adını elle girebilirsin.');
+    }
     if (!session.current) throw new RequestError('Oturum bulunamadı.', 401);
     const { data } = await rawRequest<{ preview: LinkPreview }>('/link-preview', {
       method: 'POST',
@@ -641,6 +723,12 @@ export function useConnection() {
 
   const fetchSearch: FetchSearch = useCallback(
     async (params, signal) => {
+      if (isStandaloneDemoMode) {
+        const data = demoFetchSearch(params);
+        const modelPosts = (data.models ?? []).flatMap(m => (Array.isArray(m?.posts) ? m.posts : []));
+        mergeSlice({ posts: [...data.posts, ...modelPosts], photos: data.photos, people: data.people });
+        return data;
+      }
       if (!session.current) return null;
       const query = new URLSearchParams();
       if (params.q) query.set('q', params.q);
@@ -670,6 +758,14 @@ export function useConnection() {
 
   const fetchRankings: FetchRankings = useCallback(
     async (params, signal) => {
+      if (isStandaloneDemoMode) {
+        const data = demoFetchRankings(params);
+        mergeSlice({
+          posts: [...data.entries.map(item => item.post), ...(data.weeklyPosts ?? [])],
+          people: data.people,
+        });
+        return data;
+      }
       if (!session.current) return null;
       const query = new URLSearchParams();
       if (params.days) query.set('days', String(params.days));
@@ -698,6 +794,11 @@ export function useConnection() {
 
   const fetchCollection: FetchCollection = useCallback(
     async (kind, signal) => {
+      if (isStandaloneDemoMode) {
+        const data = demoFetchCollection(kind);
+        mergeSlice({ posts: data.posts, people: data.people });
+        return data;
+      }
       if (!session.current) return null;
       const { data } = await rawRequest<CollectionResponse>(
         `/me/posts?kind=${encodeURIComponent(kind)}`,
@@ -711,6 +812,11 @@ export function useConnection() {
 
   const fetchPost = useCallback(
     async (postId: string, signal?: AbortSignal) => {
+      if (isStandaloneDemoMode) {
+        const data = demoFetchPost(postId);
+        if (data?.post) mergeSlice({ posts: [data.post], people: data.people });
+        return data;
+      }
       if (!session.current) return null;
       const { data } = await rawRequest<{ post: Post; people: Record<string, PublicProfile> }>(
         `/posts/${encodeURIComponent(postId)}`,
@@ -724,6 +830,11 @@ export function useConnection() {
 
   const fetchMember = useCallback(
     async (memberId: string, signal?: AbortSignal) => {
+      if (isStandaloneDemoMode) {
+        const data = demoFetchMember(memberId);
+        if (data) mergeSlice({ posts: data.posts, people: data.people });
+        return data;
+      }
       if (!session.current) return null;
       const { data } = await rawRequest<MemberProfileResponse>(
         `/members/${encodeURIComponent(memberId)}`,
@@ -737,6 +848,11 @@ export function useConnection() {
 
   const fetchProductDetail = useCallback(
     async (key: string, signal?: AbortSignal) => {
+      if (isStandaloneDemoMode) {
+        const data = demoFetchProductDetail(key);
+        mergeSlice({ posts: data.page?.posts, photos: data.photos, people: data.people });
+        return data;
+      }
       if (!session.current) return null;
       const { data } = await rawRequest<ProductDetailResponse>(
         `/products/detail?key=${encodeURIComponent(key)}`,
@@ -784,7 +900,7 @@ export function useConnection() {
 
     const scheduleNext = () => {
       if (disposed) return;
-      const delay = Math.min(MAX_SYNC_MS, MIN_SYNC_MS + unchangedStreak.current * 5_000);
+      const delay = Math.min(MAX_SYNC_MS, MIN_SYNC_MS + unchangedStreak.current * 15_000);
       timer = setTimeout(async () => {
         if (active()) await refresh(false);
         scheduleNext();
@@ -794,6 +910,7 @@ export function useConnection() {
     const onWake = () => {
       if (!active()) return;
       unchangedStreak.current = 0;
+      lastSyncMeta.current.lastBootstrapAt = 0;
       void refresh(false);
     };
 

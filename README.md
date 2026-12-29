@@ -1,14 +1,40 @@
 # Alınır mı?
 
-Ürün, fiyat ve kullanım amacını paylaşarak satın alma tavsiyesi alınan bir mobil uygulama. İlk açılışta denemek için örnek sorular bulunur.
+**Alınır mı?**, kullanıcıların bir ürünü satın almadan önce ürün adı, fiyatı ve kullanım amacını paylaşarak topluluktan **Al / Alma** oyları, ikili ürün karşılaştırmaları, hedef fiyat önerileri, muadil tavsiyeleri ve gerçek kullanıcı deneyimleri alabildiği çok platformlu (iOS, Android ve Web) bir topluluk uygulamasıdır.
 
-## Çalıştırma
+## Öne Çıkan Özellikler
+
+- **Al / Alma Oylaması ve İkili Karşılaştırma:** Tek ürün için oy + hedef fiyat + gerekçe paylaşımı veya iki ürün arasında yan yana karşılaştırma anketi.
+- **Yorumlar, Muadil Önerileri ve 1 Ay Sonrası Değerlendirmesi:** Ürün sahiplerinden gerçek deneyim notları, alternatif (muadil) ürün önerileri ve satın alma sonrası 30 günlük geri bildirim.
+- **Akıllı Arama, Sıralama ve Öneri Sihirbazı:** Kategori, alt kategori, bütçe, özellik ve puan kriterlerine göre ürün keşfi ve kısa liste (shortlist) karşılaştırması.
+- **Kullanıcı Adı (`@kullanıcı_adı`) ve 2 Katmanlı Rozet Sistemi:** Kategori uzmanlığı kademeleri (Bronz / Gümüş / Altın) ve 5 topluluk güven rozeti (*Gerçek Deneyimci*, *Muadil Avcısı*, *Fiyat Dedektifi*, *Kararsız Dostu*, *Erken Katılımcı*).
+- **Moderasyon, Güvenlik ve Erişilebilirlik:** Otomatik küfür/spam filtresi, şikâyet ve engelleme akışı, açık/koyu tema ile 5 renk paleti ve Türkçe/İngilizce (TR/EN) dil desteği.
+
+## Teknoloji Yığını
+
+- **İstemci (Mobil & Web):** React Native (`0.88`), Expo (`SDK 58`), TypeScript, `react-native-web`, `lucide-react-native`
+- **Sunucu & Veri Katmanı:** Node.js (`>= 24.15`), yerleşik SQLite (`node:sqlite` + FTS5 tam metin arama), S3 uyumlu medya/yedekleme adaptörü
+- **Test & Doğrulama:** `tsc --noEmit`, TR/EN i18n tutarlılık denetleyicisi (`check-i18n.mjs`) ve 92 uçtan uca sunucu/istemci testi (`npm run check`)
+
+## Çalıştırma (Yerel)
 
 Node.js 24.15 veya üzeri ve npm ile proje klasöründe:
 
 ```sh
 npm ci
 npm start
+```
+
+Doğrudan tarayıcıda (web) denemek için:
+
+```sh
+npm run preview
+```
+
+Web için statik Vercel derlemesi oluşturmak için:
+
+```sh
+npm run build:web:demo
 ```
 
 Telefonu bilgisayarla aynı ağa bağla. Telefonda tarayıcı denemesi için bilgisayarın yerel ağ adresini 8081 portuyla aç. Android’de SDK 58 uyumlu Expo Go ile Expo karekodunu okutabilirsin. Fiziksel iPhone’da SDK 58 için uyumlu geliştirme paketi veya TestFlight gerekir. [Expo cihaz uyumluluğu](https://docs.expo.dev/troubleshooting/expo-go-version-mismatch/) Bilgisayarda mobil arayüzü denemek için [yerel önizlemeyi](http://localhost:8081) açabilirsin. Önizlemeyi doğrudan tarayıcıda başlatmak için `npm run preview` komutunu kullan.
