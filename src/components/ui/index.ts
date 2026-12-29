@@ -1,5 +1,5 @@
 export { ActionPill, Button, Chip, Field, IconButton, LinkButton, Pill } from './controls';
-export { Empty, Loading, Notice, SectionTitle } from './feedback';
+export { Empty, Loading, Notice, SectionHeading, SectionTitle, SurfaceCard } from './feedback';
 export { Avatar, Brand, CategoryIcon, MemberNavigation, ProductImage, ProfileName } from './identity';
 export {
   SegmentedControl,

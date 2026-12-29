@@ -1086,5 +1086,10 @@ export const english: Readonly<Record<string, string>> = {
   "Paylaşım topluluk kurallarına aykırı ifadeler içeriyor. Lütfen dilini düzenle.": "This post contains language that violates community guidelines. Please revise it.",
   "Paylaşım aşırı karakter tekrarı içeriyor. Lütfen metni düzenle.": "This post contains excessive repeated characters. Please revise your text.",
   "Tek bir paylaşımda en fazla 3 bağlantı yer alabilir.": "A single post can contain at most 3 links.",
-  "Aynı içeriği arka arkaya paylaşamazsın. Biraz bekleyip tekrar dene.": "You can’t post the same content repeatedly. Please wait a moment and try again."
+  "Aynı içeriği arka arkaya paylaşamazsın. Biraz bekleyip tekrar dene.": "You can’t post the same content repeatedly. Please wait a moment and try again.",
+  "Link yapıştır": "Paste link",
+  "Boş bırakırsan otomatik soru başlığı oluşturulur.": "Leave blank to auto-generate the question title.",
+  "Daha fazla detay ekle": "Add more details",
+  "İsteğe bağlı · not, marka, özellikler, süre": "Optional · note, brand, specs, timer",
+  "Marka (2. ürün)": "Brand (Product 2)"
 };

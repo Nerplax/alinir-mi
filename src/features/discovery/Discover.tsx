@@ -28,11 +28,11 @@ import {
   PostTypeBadge,
   ProductImage,
   ProfileName,
+  SectionHeading,
   SectionTitle,
   SegmentedControl,
-  SettingsGroup,
   SettingsInsetDivider,
-  SettingsSectionLabel,
+  SurfaceCard,
 } from '../../components/ui';
 
 type DiscoveryProps = { state: AppState; onOpen: (id: string) => void };
@@ -447,7 +447,7 @@ export function Explore({ state, onOpen, fetchRankings }: DiscoveryProps & { fet
       </View>
 
       {more && (
-        <SettingsGroup style={{ padding: 14, gap: 12 }}>
+        <SurfaceCard style={{ padding: 14, gap: 12 }}>
           <Text style={layout.heading}>{t('Sıralama ölçütü')}</Text>
           <View style={layout.wrap}>
             {order.map(item => (
@@ -516,11 +516,11 @@ export function Explore({ state, onOpen, fetchRankings }: DiscoveryProps & { fet
               }}
             />
           )}
-        </SettingsGroup>
+        </SurfaceCard>
       )}
 
       {entries.length > 0 ? (
-        <SettingsGroup>
+        <SurfaceCard flush>
           {entries.map(({ post, count, average, buyShare }, index) => {
             const tone = scoreColors(average, color);
             const medalBg =
@@ -565,14 +565,14 @@ export function Explore({ state, onOpen, fetchRankings }: DiscoveryProps & { fet
               </View>
             );
           })}
-        </SettingsGroup>
+        </SurfaceCard>
       ) : activeFallback.length > 0 ? (
         <View style={{ gap: 8 }}>
-          <SettingsSectionLabel>{t('İlk değerlendirmeleri bekliyor')}</SettingsSectionLabel>
-          <Text style={[layout.small, { paddingHorizontal: 4 }]}>
+          <SectionHeading>{t('İlk değerlendirmeleri bekliyor')}</SectionHeading>
+          <Text style={[layout.small, { paddingHorizontal: 2 }]}>
             {t('Bu filtrede henüz 3 kişinin puanladığı ürün yok. Aktif soruları inceleyip ilk puanı sen verebilirsin.')}
           </Text>
-          <SettingsGroup>
+          <SurfaceCard flush>
             {activeFallback.map((post, index) => {
               const votes = voteTotals(post);
               return (
@@ -612,7 +612,7 @@ export function Explore({ state, onOpen, fetchRankings }: DiscoveryProps & { fet
                 </View>
               );
             })}
-          </SettingsGroup>
+          </SurfaceCard>
         </View>
       ) : (
         <Empty icon={Trophy} message={t('Bu filtrede yeterli puan alan ürün yok.')} />

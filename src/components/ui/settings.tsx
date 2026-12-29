@@ -26,14 +26,14 @@ export function SettingsSectionLabel({ children }: { children: ReactNode }) {
 }
 
 export function SettingsGroup({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  const { color } = useTheme();
+  const { color, dark } = useTheme();
   return (
     <View
       style={[
         {
           backgroundColor: color.paper,
-          borderRadius: 16,
-          borderWidth: 1,
+          borderRadius: 18,
+          borderWidth: dark ? 1 : StyleSheet.hairlineWidth,
           borderColor: color.line,
           overflow: 'hidden',
         },

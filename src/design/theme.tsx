@@ -239,7 +239,7 @@ type Settings = {
   motion: keyof typeof motions;
   feedView: 'cards' | 'list';
 };
-const defaults: Settings = { mode: 'system', accent: false, palette: 'teal', motion: 'fade', feedView: 'cards' };
+const defaults: Settings = { mode: 'system', accent: false, palette: 'teal', motion: 'fade', feedView: 'list' };
 const key = 'alinir-mi.appearance';
 export const deviceAccentAvailable = Platform.OS === 'android' && Number(Platform.Version) >= 31;
 
@@ -276,7 +276,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           accent: data.accent === true,
           palette: Object.hasOwn(palettes, palette) ? palette : defaults.palette,
           motion: Object.hasOwn(motions, data.motion) ? data.motion : defaults.motion,
-          feedView: data.feedView === 'list' ? 'list' : 'cards',
+          feedView: data.feedViewRevision === 2 ? (data.feedView === 'cards' ? 'cards' : 'list') : defaults.feedView,
         });
       }
     }
@@ -338,7 +338,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         setSettings(next);
         saving.current = saving.current
           .then(async () => {
-            const raw = JSON.stringify({ ...next, paletteRevision: 2 });
+            const raw = JSON.stringify({ ...next, paletteRevision: 2, feedViewRevision: 2 });
             if (Platform.OS === 'web') globalThis.localStorage.setItem(key, raw);
             else await SecureStore.setItemAsync(key, raw);
           })

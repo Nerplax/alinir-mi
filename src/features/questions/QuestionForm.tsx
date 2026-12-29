@@ -9,6 +9,7 @@ import {
   Scale,
   Send,
   Shapes,
+  SlidersHorizontal,
   Sparkles,
   Tag,
   Timer,
@@ -44,11 +45,11 @@ import {
   Field,
   IconButton,
   Notice,
+  SectionHeading,
   SegmentedControl,
-  SettingsGroup,
   SettingsInsetDivider,
   SettingsRow,
-  SettingsSectionLabel,
+  SurfaceCard,
 } from '../../components/ui';
 import { BrandField, CatalogPicker } from '../discovery/CatalogPicker';
 import { featureHint } from '../discovery/FeatureHints';
@@ -75,7 +76,7 @@ function ModelSuggestions({ choices, choose }: { choices: ModelPage[]; choose: (
               padding: 10,
               borderRadius: 12,
               backgroundColor: color.elevated,
-              borderWidth: 1,
+              borderWidth: StyleSheet.hairlineWidth,
               borderColor: color.line,
               opacity: pressed ? 0.68 : 1,
             },
@@ -156,6 +157,25 @@ export function QuestionForm({
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkNotice, setLinkNotice] = useState('');
   const [linkFilled, setLinkFilled] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(() =>
+    Boolean(
+      existing &&
+        (existing.details ||
+          existing.brand ||
+          existing.contender?.brand ||
+          existing.specs ||
+          existing.contender?.specs ||
+          existing.url ||
+          existing.priceInfo?.store ||
+          existing.priceInfo?.seenOn ||
+          existing.contender?.priceInfo?.store ||
+          existing.contender?.priceInfo?.seenOn ||
+          existing.audience.age ||
+          existing.audience.gender ||
+          existing.audience.interest ||
+          existing.audience.ownersPreferred),
+    ),
+  );
 
   const modelLocked =
     !!existing &&
@@ -203,6 +223,13 @@ export function QuestionForm({
     Number(!!image.trim());
 
   const hasAudienceFilter = Boolean(audience.age || audience.gender || audience.interest || audience.ownersPreferred);
+  const totalOptionalCount =
+    Number(!!details.trim()) +
+    Number(!!brand.trim()) +
+    Number(duel && !!secondBrand.trim()) +
+    optionalCount +
+    Number(hasAudienceFilter) +
+    Number(!!draft.consultationHours);
 
   async function fillFromLink() {
     if (!fetchLinkPreview || linkBusy) return;
@@ -331,6 +358,7 @@ export function QuestionForm({
       : [];
 
   const starters = duel ? duelStarters : singleStarters;
+  const canAutoFill = !existing && !reconnect && !!fetchLinkPreview;
 
   return (
     <View style={layout.stack}>
@@ -362,10 +390,10 @@ export function QuestionForm({
       </View>
 
       {reconnect && (
-        <SettingsGroup style={{ padding: 14, gap: 10 }}>
+        <SurfaceCard tone="soft" style={{ gap: 10 }}>
           <Text style={layout.small}>{t('Çevrimdışısın. Taslağı düzenleyebilirsin, paylaşmak için yeniden bağlan.')}</Text>
           <Button kind="secondary" title={t('Tekrar dene')} disabled={busy} onPress={() => void persist().then(reconnect)} />
-        </SettingsGroup>
+        </SurfaceCard>
       )}
       {status === 'failed' && <Notice message="Taslak bu cihaza kaydedilemedi." />}
 
@@ -381,235 +409,229 @@ export function QuestionForm({
         />
       )}
 
-      {!existing && !reconnect && fetchLinkPreview && (
-        <SettingsGroup>
-          <SettingsRow
-            grouped
-            icon={WandSparkles}
-            title={t('Linkten otomatik doldur')}
-            value={linkFilled ? t('Dolduruldu') : undefined}
-            expanded={linkOpen}
-            onPress={() => {
-              setLinkOpen(open => !open);
-              setLinkNotice('');
-            }}
-          />
-          {linkOpen && (
-            <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 10 }}>
-              <SettingsInsetDivider inset={0} />
-              <Field
-                icon={Link2}
-                label={t('Ürün sayfası bağlantısı')}
-                placeholder="https://..."
-                value={linkInput || url}
-                onChangeText={value => {
-                  setLinkInput(value);
-                  setLinkFilled(false);
+      <SurfaceCard>
+        {(duel || canAutoFill) && (
+          <View style={layout.between}>
+            {duel ? (
+              <View style={[styles.sidePill, { backgroundColor: color.firstBg, borderColor: color.firstBorder }]}>
+                <Text style={[styles.sidePillText, { color: color.first }]}>{t('1. ürün')}</Text>
+              </View>
+            ) : (
+              <SectionHeading>{t('Ürün')}</SectionHeading>
+            )}
+            {canAutoFill && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: linkOpen }}
+                onPress={() => {
+                  setLinkOpen(open => !open);
                   setLinkNotice('');
                 }}
-                maxLength={600}
-                keyboardType="url"
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
+                style={({ pressed }) => [
+                  styles.linkPill,
+                  (linkOpen || linkFilled) && {
+                    backgroundColor: linkFilled ? color.scoreHighBg : color.primarySoft,
+                    borderColor: linkFilled ? color.buyBorder : color.primary,
+                  },
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                <WandSparkles size={13} color={linkFilled ? color.scoreHigh : color.primary} strokeWidth={2.1} />
+                <Text style={[styles.linkPillText, { color: linkFilled ? color.scoreHigh : color.primary }]}>
+                  {t(linkFilled ? 'Dolduruldu' : 'Link yapıştır')}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+
+        {canAutoFill && linkOpen && (
+          <View style={styles.linkDrawer}>
+            <Field
+              icon={Link2}
+              label={t('Ürün sayfası bağlantısı')}
+              placeholder="https://..."
+              value={linkInput || url}
+              onChangeText={value => {
+                setLinkInput(value);
+                setLinkFilled(false);
+                setLinkNotice('');
+              }}
+              maxLength={600}
+              keyboardType="url"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Button
+              kind="secondary"
+              icon={Sparkles}
+              title={linkBusy ? t('Bilgiler getiriliyor…') : t('Bilgileri linkten getir')}
+              disabled={linkBusy || busy}
+              onPress={() => void fillFromLink()}
+            />
+            {!!linkNotice && <Notice message={linkNotice} dismiss={() => setLinkNotice('')} />}
+            {linkFilled && (
+              <Text style={[layout.small, { color: color.scoreHigh }]}>
+                {t('Linkten dolduruldu. Eksik veya hatalı alanları düzenleyebilirsin.')}
+              </Text>
+            )}
+          </View>
+        )}
+
+        <Field
+          label={t('Marka ve model')}
+          placeholder={t('Örn. Sony WH-1000XM5')}
+          editable={!modelLocked}
+          value={product}
+          onChangeText={value => update({ product: value })}
+          maxLength={80}
+        />
+
+        <ModelSuggestions
+          choices={firstMatches}
+          choose={item => {
+            Keyboard.dismiss();
+            update({
+              product: item.product,
+              brand: item.brand ?? '',
+              category: item.category,
+              subcategory: item.subcategory,
+              ...(item.category !== category || item.subcategory !== subcategory ? { secondBrand: '' } : {}),
+            });
+          }}
+        />
+
+        {!!categoryHints.length && (
+          <View style={{ gap: 6 }}>
+            <View style={layout.row}>
+              <Sparkles size={13} color={color.primary} />
+              <Text style={layout.small}>{t('Önerilen kategori')}</Text>
+            </View>
+            <View style={layout.wrap}>
+              {categoryHints.map(hint => (
+                <Chip
+                  key={`${hint.category}-${hint.subcategory}`}
+                  compact
+                  label={`${t(hint.category)} › ${t(hint.subcategory)}`}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    update({
+                      category: hint.category,
+                      subcategory: hint.subcategory,
+                      ...(!brand.trim() && hint.brand ? { brand: hint.brand } : {}),
+                    });
+                  }}
+                >
+                  <CategoryIcon category={hint.category} sub={hint.subcategory} size={14} />
+                </Chip>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {editablePrices && (
+          <Field
+            icon={Tag}
+            label={t('Fiyat (TL)')}
+            placeholder={t('Örn. 4.299')}
+            value={priceText}
+            onChangeText={value => update({ priceText: value })}
+            maxLength={15}
+            keyboardType="decimal-pad"
+          />
+        )}
+
+        {!modelLocked && (
+          <CatalogPicker
+            category={category}
+            sub={subcategory}
+            onSelect={(c, s) => update({ category: c, subcategory: s, brand: '', secondBrand: '' })}
+          />
+        )}
+
+        {!!keepPhotos.length && (
+          <PhotoGallery
+            paths={keepPhotos}
+            height={140}
+            caption={index => (
               <Button
                 kind="secondary"
-                icon={Sparkles}
-                title={linkBusy ? t('Bilgiler getiriliyor…') : t('Bilgileri linkten getir')}
-                disabled={linkBusy || busy}
-                onPress={() => void fillFromLink()}
+                title={t('Mevcut fotoğrafı kaldır')}
+                onPress={() => setKeepPhotos(current => current.filter((_, i) => i !== index))}
               />
-              {!!linkNotice && <Notice message={linkNotice} dismiss={() => setLinkNotice('')} />}
-              {linkFilled && (
-                <Text style={[layout.small, { color: color.scoreHigh }]}>
-                  {t('Linkten dolduruldu. Eksik veya hatalı alanları düzenleyebilirsin.')}
-                </Text>
-              )}
-            </View>
-          )}
-        </SettingsGroup>
-      )}
+            )}
+          />
+        )}
+        <PhotoField photos={photos} onChange={value => update({ photos: value })} limit={photoLimit - keepPhotos.length} />
+      </SurfaceCard>
 
-      <View style={{ gap: 8 }}>
-        <View style={layout.between}>
-          <SettingsSectionLabel>{t(duel ? 'Birinci ürün' : 'Ürün')}</SettingsSectionLabel>
-          {duel && (
-            <View style={[styles.sidePill, { backgroundColor: color.firstBg, borderColor: color.firstBorder }]}>
-              <Text style={[styles.sidePillText, { color: color.first }]}>{t('1. ürün')}</Text>
+      {duel && (
+        <SurfaceCard>
+          <View style={layout.between}>
+            <SectionHeading>{t('İkinci ürün')}</SectionHeading>
+            <View style={[styles.sidePill, { backgroundColor: color.secondBg, borderColor: color.secondBorder }]}>
+              <Text style={[styles.sidePillText, { color: color.second }]}>{t('2. ürün')}</Text>
             </View>
-          )}
-        </View>
-        <SettingsGroup style={{ padding: 14, gap: 12 }}>
+          </View>
           <Field
             label={t('Marka ve model')}
-            placeholder={t('Örn. Sony WH-1000XM5')}
+            placeholder={t('Örn. Bose QuietComfort Ultra')}
             editable={!modelLocked}
-            value={product}
-            onChangeText={value => update({ product: value })}
+            value={secondName}
+            onChangeText={value => update({ secondName: value })}
             maxLength={80}
           />
           <ModelSuggestions
-            choices={firstMatches}
+            choices={secondMatches}
             choose={item => {
               Keyboard.dismiss();
-              update({
-                product: item.product,
-                brand: item.brand ?? '',
-                category: item.category,
-                subcategory: item.subcategory,
-                ...(item.category !== category || item.subcategory !== subcategory ? { secondBrand: '' } : {}),
-              });
+              update({ secondName: item.product, secondBrand: item.brand ?? '' });
             }}
           />
-          {!!categoryHints.length && (
-            <View style={{ gap: 6 }}>
-              <View style={layout.row}>
-                <Sparkles size={13} color={color.primary} />
-                <Text style={layout.small}>{t('Önerilen kategori')}</Text>
-              </View>
-              <View style={layout.wrap}>
-                {categoryHints.map(hint => (
-                  <Chip
-                    key={`${hint.category}-${hint.subcategory}`}
-                    compact
-                    label={`${t(hint.category)} › ${t(hint.subcategory)}`}
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      update({
-                        category: hint.category,
-                        subcategory: hint.subcategory,
-                        ...(!brand.trim() && hint.brand ? { brand: hint.brand } : {}),
-                      });
-                    }}
-                  >
-                    <CategoryIcon category={hint.category} sub={hint.subcategory} size={14} />
-                  </Chip>
-                ))}
-              </View>
-            </View>
-          )}
           {editablePrices && (
             <Field
               icon={Tag}
-              label={t('Fiyat (TL)')}
-              placeholder={t('Örn. 4.299')}
-              value={priceText}
-              onChangeText={value => update({ priceText: value })}
+              label={t('İkinci fiyat (TL)')}
+              placeholder={t('Örn. 5.199')}
+              value={secondPrice}
+              onChangeText={value => update({ secondPrice: value })}
               maxLength={15}
               keyboardType="decimal-pad"
             />
           )}
-          {!modelLocked && (
-            <CatalogPicker
-              category={category}
-              sub={subcategory}
-              onSelect={(c, s) => update({ category: c, subcategory: s, brand: '', secondBrand: '' })}
-            />
-          )}
-          {!modelLocked && category && subcategory && (
-            <BrandField
-              key={category + subcategory}
-              category={category}
-              sub={subcategory}
-              value={brand}
-              onChange={value => update({ brand: value })}
-            />
-          )}
-          {!!keepPhotos.length && (
+          {!!keepSecond.length && (
             <PhotoGallery
-              paths={keepPhotos}
+              paths={keepSecond}
               height={140}
               caption={index => (
                 <Button
                   kind="secondary"
                   title={t('Mevcut fotoğrafı kaldır')}
-                  onPress={() => setKeepPhotos(current => current.filter((_, i) => i !== index))}
+                  onPress={() => setKeepSecond(current => current.filter((_, i) => i !== index))}
                 />
               )}
             />
           )}
-          <PhotoField photos={photos} onChange={value => update({ photos: value })} limit={photoLimit - keepPhotos.length} />
-        </SettingsGroup>
-      </View>
-
-      {duel && (
-        <View style={{ gap: 8 }}>
-          <View style={layout.between}>
-            <SettingsSectionLabel>{t('İkinci ürün')}</SettingsSectionLabel>
-            <View style={[styles.sidePill, { backgroundColor: color.secondBg, borderColor: color.secondBorder }]}>
-              <Text style={[styles.sidePillText, { color: color.second }]}>{t('2. ürün')}</Text>
-            </View>
-          </View>
-          <SettingsGroup style={{ padding: 14, gap: 12 }}>
-            <Field
-              label={t('Marka ve model')}
-              placeholder={t('Örn. Bose QuietComfort Ultra')}
-              editable={!modelLocked}
-              value={secondName}
-              onChangeText={value => update({ secondName: value })}
-              maxLength={80}
-            />
-            <ModelSuggestions
-              choices={secondMatches}
-              choose={item => {
-                Keyboard.dismiss();
-                update({ secondName: item.product, secondBrand: item.brand ?? '' });
-              }}
-            />
-            {editablePrices && (
-              <Field
-                icon={Tag}
-                label={t('İkinci fiyat (TL)')}
-                placeholder={t('Örn. 5.199')}
-                value={secondPrice}
-                onChangeText={value => update({ secondPrice: value })}
-                maxLength={15}
-                keyboardType="decimal-pad"
-              />
-            )}
-            {!modelLocked && category && subcategory && (
-              <BrandField
-                key={`second-${category}-${subcategory}`}
-                category={category}
-                sub={subcategory}
-                value={secondBrand}
-                onChange={value => update({ secondBrand: value })}
-              />
-            )}
-            {!!keepSecond.length && (
-              <PhotoGallery
-                paths={keepSecond}
-                height={140}
-                caption={index => (
-                  <Button
-                    kind="secondary"
-                    title={t('Mevcut fotoğrafı kaldır')}
-                    onPress={() => setKeepSecond(current => current.filter((_, i) => i !== index))}
-                  />
-                )}
-              />
-            )}
-            <PhotoField
-              photos={secondPhotos}
-              onChange={value => update({ secondPhotos: value })}
-              limit={photoLimit - keepSecond.length}
-            />
-          </SettingsGroup>
-        </View>
+          <PhotoField
+            photos={secondPhotos}
+            onChange={value => update({ secondPhotos: value })}
+            limit={photoLimit - keepSecond.length}
+          />
+        </SurfaceCard>
       )}
 
-      <View style={{ gap: 8 }}>
-        <SettingsSectionLabel>{t('Soru')}</SettingsSectionLabel>
-        <SettingsGroup style={{ padding: 14, gap: 12 }}>
-          <Field
-            icon={MessageCircle}
-            label={t('Ne sormak istiyorsun?')}
-            placeholder={t(duel ? 'Örn. Uçuş ve günlük kullanım için hangisi alınır?' : 'Örn. Bu fiyata alınır mı?')}
-            value={question}
-            onChangeText={value => update({ question: value })}
-            maxLength={120}
-          />
-          {!question.trim() && (
+      <SurfaceCard>
+        <Field
+          icon={MessageCircle}
+          label={t('Ne sormak istiyorsun?')}
+          optional
+          placeholder={t(duel ? 'Örn. Uçuş ve günlük kullanım için hangisi alınır?' : 'Örn. Bu fiyata alınır mı?')}
+          value={question}
+          onChangeText={value => update({ question: value })}
+          maxLength={120}
+        />
+        {!question.trim() && (
+          <>
             <View style={[layout.wrap, { gap: 6 }]}>
               {starters.map(starter => (
                 <Pressable
@@ -622,169 +644,225 @@ export function QuestionForm({
                 </Pressable>
               ))}
             </View>
-          )}
-          <Field
-            label={t('Kullanım amacı veya not')}
-            optional
-            placeholder={t('Bütçen, kullanım şeklin veya önceliklerin...')}
-            value={details}
-            onChangeText={value => update({ details: value })}
-            maxLength={1000}
-            multiline
-            style={{ minHeight: 74 }}
-          />
-        </SettingsGroup>
-      </View>
+            <Text style={layout.small}>{t('Boş bırakırsan otomatik soru başlığı oluşturulur.')}</Text>
+          </>
+        )}
+      </SurfaceCard>
 
-      <View style={{ gap: 8 }}>
-        <SettingsSectionLabel>{t('İsteğe bağlı detaylar')}</SettingsSectionLabel>
-        <SettingsGroup>
-          <SettingsRow
-            grouped
-            icon={Shapes}
-            title={t('Özellikler ve fiyat bilgisi')}
-            badge={optionalCount > 0 ? String(optionalCount) : undefined}
-            expanded={extras}
-            onPress={() => update({ extras: !extras })}
+      <SurfaceCard flush tone="soft">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: moreOpen }}
+          onPress={() => setMoreOpen(open => !open)}
+          style={({ pressed }) => [styles.moreToggle, pressed && { opacity: 0.75 }]}
+        >
+          <View style={styles.moreIcon}>
+            <SlidersHorizontal size={16} color={color.primary} strokeWidth={2} />
+          </View>
+          <View style={[layout.flex, { minWidth: 0, gap: 1 }]}>
+            <Text style={styles.moreTitle}>{t('Daha fazla detay ekle')}</Text>
+            <Text numberOfLines={1} style={layout.small}>
+              {t('İsteğe bağlı · not, marka, özellikler, süre')}
+            </Text>
+          </View>
+          {totalOptionalCount > 0 && (
+            <View style={styles.moreBadge}>
+              <Text style={styles.moreBadgeText}>{totalOptionalCount}</Text>
+            </View>
+          )}
+          <ChevronRight
+            size={17}
+            color={color.muted}
+            strokeWidth={2}
+            style={{ transform: [{ rotate: moreOpen ? '90deg' : '0deg' }] }}
           />
-          {extras && (
-            <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 12 }}>
-              <SettingsInsetDivider inset={0} />
-              <PriceInfoFields value={priceInfo} onChange={value => update({ priceInfo: value })} />
-              {duel && <PriceInfoFields value={secondPriceInfo} onChange={value => update({ secondPriceInfo: value })} />}
+        </Pressable>
+
+        {moreOpen && (
+          <View style={styles.moreBody}>
+            <SettingsInsetDivider inset={0} />
+            <View style={{ padding: 14, gap: 12 }}>
               <Field
-                icon={Shapes}
-                label={t('Ürün özellikleri')}
-                placeholder={featureHint(category, subcategory)}
-                value={specs}
-                onChangeText={value => update({ specs: value })}
-                maxLength={500}
+                label={t('Kullanım amacı veya not')}
+                optional
+                placeholder={t('Bütçen, kullanım şeklin veya önceliklerin...')}
+                value={details}
+                onChangeText={value => update({ details: value })}
+                maxLength={1000}
                 multiline
+                style={{ minHeight: 74 }}
               />
-              {duel && (
+
+              {!modelLocked && category && subcategory && (
+                <BrandField
+                  key={category + subcategory}
+                  category={category}
+                  sub={subcategory}
+                  value={brand}
+                  onChange={value => update({ brand: value })}
+                />
+              )}
+
+              {duel && !modelLocked && category && subcategory && (
+                <View style={{ gap: 6 }}>
+                  <Text style={layout.small}>{t('Marka (2. ürün)')}</Text>
+                  <BrandField
+                    key={`second-${category}-${subcategory}`}
+                    category={category}
+                    sub={subcategory}
+                    value={secondBrand}
+                    onChange={value => update({ secondBrand: value })}
+                  />
+                </View>
+              )}
+            </View>
+
+            <SettingsInsetDivider inset={14} />
+            <SettingsRow
+              grouped
+              icon={Shapes}
+              title={t('Özellikler ve fiyat bilgisi')}
+              badge={optionalCount > 0 ? String(optionalCount) : undefined}
+              expanded={extras}
+              onPress={() => update({ extras: !extras })}
+            />
+            {extras && (
+              <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 12 }}>
+                <SettingsInsetDivider inset={0} />
+                <PriceInfoFields value={priceInfo} onChange={value => update({ priceInfo: value })} />
+                {duel && <PriceInfoFields value={secondPriceInfo} onChange={value => update({ secondPriceInfo: value })} />}
                 <Field
                   icon={Shapes}
-                  label={t('İkinci ürünün özellikleri')}
+                  label={t('Ürün özellikleri')}
                   placeholder={featureHint(category, subcategory)}
-                  value={secondSpecs}
-                  onChangeText={value => update({ secondSpecs: value })}
+                  value={specs}
+                  onChangeText={value => update({ specs: value })}
                   maxLength={500}
                   multiline
                 />
-              )}
-              <Field
-                icon={Link2}
-                label={t('Ürün bağlantısı')}
-                placeholder="https://"
-                value={url}
-                onChangeText={value => update({ url: value })}
-                maxLength={600}
-                keyboardType="url"
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              {!photos.length && !keepPhotos.length && (
+                {duel && (
+                  <Field
+                    icon={Shapes}
+                    label={t('İkinci ürünün özellikleri')}
+                    placeholder={featureHint(category, subcategory)}
+                    value={secondSpecs}
+                    onChangeText={value => update({ secondSpecs: value })}
+                    maxLength={500}
+                    multiline
+                  />
+                )}
                 <Field
-                  label={t('Fotoğraf bağlantısı')}
+                  icon={Link2}
+                  label={t('Ürün bağlantısı')}
                   placeholder="https://"
-                  value={image}
-                  onChangeText={value => update({ image: value })}
+                  value={url}
+                  onChangeText={value => update({ url: value })}
                   maxLength={600}
                   keyboardType="url"
                   autoCapitalize="none"
                   autoCorrect={false}
                 />
-              )}
-            </View>
-          )}
-
-          <SettingsInsetDivider />
-          <SettingsRow
-            grouped
-            icon={Users}
-            title={t('Kimler yanıtlayabilir?')}
-            value={hasAudienceFilter ? t('Filtre açık') : t('Herkes')}
-            expanded={filter}
-            onPress={() => update({ filter: !filter })}
-          />
-          {filter && (
-            <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 12 }}>
-              <SettingsInsetDivider inset={0} />
-              <Choices
-                label={t('Cinsiyet')}
-                values={genders}
-                clearLabel={t('Herkes')}
-                value={audience.gender}
-                onSelect={gender => update({ audience: { ...audience, gender } })}
-              />
-              <Choices
-                label={t('Yaş aralığı')}
-                values={ageGroups}
-                clearLabel={t('Tümü')}
-                value={audience.age}
-                onSelect={age => update({ audience: { ...audience, age } })}
-              />
-              <CatalogPicker
-                filter
-                category={audience.interest}
-                sub=""
-                onSelect={interest => update({ audience: { ...audience, interest } })}
-              />
-              <View style={layout.between}>
-                <Text style={[layout.body, layout.flex]}>{t('Ürünü kullananların yorumlarını öne çıkar')}</Text>
-                <Switch
-                  accessibilityLabel={t('Kullanıcı deneyimini öne çıkar')}
-                  value={!!audience.ownersPreferred}
-                  onValueChange={ownersPreferred => update({ audience: { ...audience, ownersPreferred } })}
-                  trackColor={{ true: color.primary }}
-                />
+                {!photos.length && !keepPhotos.length && (
+                  <Field
+                    label={t('Fotoğraf bağlantısı')}
+                    placeholder="https://"
+                    value={image}
+                    onChangeText={value => update({ image: value })}
+                    maxLength={600}
+                    keyboardType="url"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                )}
               </View>
-            </View>
-          )}
+            )}
 
-          {!existing && (
-            <>
-              <SettingsInsetDivider />
-              <SettingsRow
-                grouped
-                icon={Timer}
-                title={t('Süreli danışma')}
-                value={draft.consultationHours ? msg('{0} saat', draft.consultationHours) : t('Süresiz')}
-                expanded={showConsultation}
-                onPress={() => update({ showConsultation: !showConsultation })}
-              />
-              {showConsultation && (
-                <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 10 }}>
-                  <SettingsInsetDivider inset={0} />
-                  <View style={layout.wrap}>
-                    <Chip
-                      compact
-                      label={t('Süresiz')}
-                      active={!draft.consultationHours}
-                      onPress={() => update({ consultationHours: undefined })}
-                    />
-                    {consultationHours.map(hours => (
-                      <Chip
-                        key={hours}
-                        compact
-                        label={msg('{0} saat', hours)}
-                        active={draft.consultationHours === hours}
-                        onPress={() => update({ consultationHours: hours })}
-                      />
-                    ))}
-                  </View>
-                  <Text style={layout.small}>{t('Süre dolunca oylar kapanır ve sonuç bildirimlerine gelir.')}</Text>
+            <SettingsInsetDivider inset={14} />
+            <SettingsRow
+              grouped
+              icon={Users}
+              title={t('Kimler yanıtlayabilir?')}
+              value={hasAudienceFilter ? t('Filtre açık') : t('Herkes')}
+              expanded={filter}
+              onPress={() => update({ filter: !filter })}
+            />
+            {filter && (
+              <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 12 }}>
+                <SettingsInsetDivider inset={0} />
+                <Choices
+                  label={t('Cinsiyet')}
+                  values={genders}
+                  clearLabel={t('Herkes')}
+                  value={audience.gender}
+                  onSelect={gender => update({ audience: { ...audience, gender } })}
+                />
+                <Choices
+                  label={t('Yaş aralığı')}
+                  values={ageGroups}
+                  clearLabel={t('Tümü')}
+                  value={audience.age}
+                  onSelect={age => update({ audience: { ...audience, age } })}
+                />
+                <CatalogPicker
+                  filter
+                  category={audience.interest}
+                  sub=""
+                  onSelect={interest => update({ audience: { ...audience, interest } })}
+                />
+                <View style={layout.between}>
+                  <Text style={[layout.body, layout.flex]}>{t('Ürünü kullananların yorumlarını öne çıkar')}</Text>
+                  <Switch
+                    accessibilityLabel={t('Kullanıcı deneyimini öne çıkar')}
+                    value={!!audience.ownersPreferred}
+                    onValueChange={ownersPreferred => update({ audience: { ...audience, ownersPreferred } })}
+                    trackColor={{ true: color.primary }}
+                  />
                 </View>
-              )}
-            </>
-          )}
-        </SettingsGroup>
-      </View>
+              </View>
+            )}
+
+            {!existing && (
+              <>
+                <SettingsInsetDivider inset={14} />
+                <SettingsRow
+                  grouped
+                  icon={Timer}
+                  title={t('Süreli danışma')}
+                  value={draft.consultationHours ? msg('{0} saat', draft.consultationHours) : t('Süresiz')}
+                  expanded={showConsultation}
+                  onPress={() => update({ showConsultation: !showConsultation })}
+                />
+                {showConsultation && (
+                  <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 10 }}>
+                    <SettingsInsetDivider inset={0} />
+                    <View style={layout.wrap}>
+                      <Chip
+                        compact
+                        label={t('Süresiz')}
+                        active={!draft.consultationHours}
+                        onPress={() => update({ consultationHours: undefined })}
+                      />
+                      {consultationHours.map(hours => (
+                        <Chip
+                          key={hours}
+                          compact
+                          label={msg('{0} saat', hours)}
+                          active={draft.consultationHours === hours}
+                          onPress={() => update({ consultationHours: hours })}
+                        />
+                      ))}
+                    </View>
+                    <Text style={layout.small}>{t('Süre dolunca oylar kapanır ve sonuç bildirimlerine gelir.')}</Text>
+                  </View>
+                )}
+              </>
+            )}
+          </View>
+        )}
+      </SurfaceCard>
 
       {!!error && <Notice message={error} dismiss={() => setError('')} />}
-      {!error && !!productError && (
-        <Text style={[layout.small, { textAlign: 'center' }]}>{t(productError)}</Text>
-      )}
+      {!error && !!productError && <Text style={[layout.small, { textAlign: 'center' }]}>{t(productError)}</Text>}
       <Button
         title={busy || submitting ? t('Kaydediliyor…') : t(existing ? 'Değişiklikleri kaydet' : 'Soruyu paylaş')}
         icon={existing ? Check : Send}
@@ -808,18 +886,81 @@ const makeStyles = (color: Palette) =>
       lineHeight: 15,
       ...strongFace(color),
     },
+    linkPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      minHeight: 34,
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: color.primarySoft,
+      borderWidth: 1,
+      borderColor: 'transparent',
+    },
+    linkPillText: {
+      fontSize: 12,
+      lineHeight: 16,
+      ...strongFace(color),
+    },
+    linkDrawer: {
+      padding: 12,
+      borderRadius: 14,
+      backgroundColor: color.elevated,
+      gap: 10,
+    },
     starterPill: {
-      paddingHorizontal: 10,
+      minHeight: 36,
+      justifyContent: 'center',
+      paddingHorizontal: 11,
       paddingVertical: 6,
       borderRadius: 999,
       backgroundColor: color.elevated,
-      borderWidth: 1,
+      borderWidth: StyleSheet.hairlineWidth,
       borderColor: color.line,
     },
     starterText: {
-      fontSize: 12,
+      fontSize: 12.5,
       lineHeight: 16,
-      color: color.muted,
+      color: color.ink,
       ...strongFace(color, '600'),
+    },
+    moreToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 11,
+      minHeight: 56,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+    },
+    moreIcon: {
+      width: 32,
+      height: 32,
+      borderRadius: 10,
+      backgroundColor: color.paper,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    moreTitle: {
+      fontSize: 14.5,
+      lineHeight: 19,
+      color: color.ink,
+      ...strongFace(color, '600'),
+    },
+    moreBadge: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 999,
+      backgroundColor: color.primarySoft,
+    },
+    moreBadgeText: {
+      fontSize: 12,
+      color: color.primary,
+      fontVariant: ['tabular-nums'],
+      ...strongFace(color),
+    },
+    moreBody: {
+      backgroundColor: color.paper,
     },
   });

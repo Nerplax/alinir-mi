@@ -17,10 +17,10 @@ import {
   Loading,
   PostTypeBadge,
   ProfileName,
+  SectionHeading,
   SectionTitle,
-  SettingsGroup,
   SettingsInsetDivider,
-  SettingsSectionLabel,
+  SurfaceCard,
 } from '../../components/ui';
 
 type Props = {
@@ -65,7 +65,7 @@ export function CommunityHub({ state, busy, perform, onOpen, onOwned }: Props) {
         )}
       </View>
 
-      <SettingsGroup style={{ padding: 15, gap: 12 }}>
+      <SurfaceCard>
         {post ? (
           <>
             <View style={[layout.between, { flexWrap: 'wrap', gap: 6 }]}>
@@ -125,11 +125,11 @@ export function CommunityHub({ state, busy, perform, onOpen, onOwned }: Props) {
             )}
           </View>
         )}
-      </SettingsGroup>
+      </SurfaceCard>
 
-      <View>
-        <SettingsSectionLabel>{t('Kullandığın ürünler soruluyor')}</SettingsSectionLabel>
-        <SettingsGroup>
+      <View style={{ gap: 8 }}>
+        <SectionHeading>{t('Kullandığın ürünler soruluyor')}</SectionHeading>
+        <SurfaceCard flush>
           {owned.length > 0 ? (
             owned.map((item, index) => (
               <View key={item.id}>
@@ -166,7 +166,7 @@ export function CommunityHub({ state, busy, perform, onOpen, onOwned }: Props) {
           <View style={{ padding: 12, alignItems: 'flex-start' }}>
             <ActionPill icon={Boxes} tone="emerald" title={t('Kullandığım ürünleri aç')} onPress={onOwned} />
           </View>
-        </SettingsGroup>
+        </SurfaceCard>
       </View>
     </View>
   );
@@ -206,7 +206,7 @@ export function WeeklyAnswers({
   return (
     <View style={layout.stack}>
       {!standalone && <SectionTitle icon={ThumbsUp}>{t('Haftanın faydalı yanıtları')}</SectionTitle>}
-      <SettingsGroup>
+      <SurfaceCard flush>
         {featured.map(({ post, entry, reactions }, index) => {
           const outcome = decisionLabel(post);
           return (
@@ -247,7 +247,7 @@ export function WeeklyAnswers({
             </View>
           );
         })}
-      </SettingsGroup>
+      </SurfaceCard>
     </View>
   );
 }

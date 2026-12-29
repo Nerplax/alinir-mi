@@ -32,8 +32,8 @@ import {
   Empty,
   ProfileName,
   SectionTitle,
-  SettingsGroup,
   SettingsInsetDivider,
+  SurfaceCard,
 } from '../../components/ui';
 import { RatingMeterRow, RatingSummaryHeader } from '../../components/FeatureRatings';
 import { SectionTabs } from '../../components/SectionTabs';
@@ -162,7 +162,7 @@ export function ProductPage({
 
   return (
     <View style={layout.stack}>
-      <SettingsGroup style={{ padding: 16, gap: 12 }}>
+      <SurfaceCard style={{ padding: 16, gap: 12 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={msg('{0} kategorisine git', t(item.subcategory))}
@@ -216,7 +216,7 @@ export function ProductPage({
 
         <SettingsInsetDivider inset={0} />
         <ProductBuyingTools inline showOwned item={item} state={state} busy={busy} perform={perform} />
-      </SettingsGroup>
+      </SurfaceCard>
 
       <SectionTabs
         label={t('Ürün profili')}
@@ -233,7 +233,7 @@ export function ProductPage({
         <View style={layout.stack}>
           {!!photos.length && <PhotoGallery paths={[page?.coverPhoto ?? photos[0]]} height={225} />}
 
-          <SettingsGroup style={{ padding: 15, gap: 11 }}>
+          <SurfaceCard style={{ padding: 15, gap: 11 }}>
             <SectionTitle icon={ThumbsUp}>{t('Topluluğun kararı')}</SectionTitle>
             {votes.total > 0 ? (
               <View style={{ gap: 6 }}>
@@ -269,12 +269,12 @@ export function ProductPage({
                 {msg('İkili karşılaştırmalarda {0} tercihin {1} tanesi bu ürüne verildi.', page.duelVotes, page.duelWins)}
               </Text>
             )}
-          </SettingsGroup>
+          </SurfaceCard>
 
           {page?.pricePost && <PriceFreshness {...page.pricePost} me={state.me} busy={busy} perform={perform} />}
 
           {!!page && page.byPrice.size > 1 && (
-            <SettingsGroup style={{ padding: 15, gap: 10 }}>
+            <SurfaceCard style={{ padding: 15, gap: 10 }}>
               <Text style={layout.heading}>{t('Fiyata göre oylar')}</Text>
               {[...page.byPrice]
                 .sort(([a], [b]) => a - b)
@@ -304,14 +304,14 @@ export function ProductPage({
                     </View>
                   );
                 })}
-            </SettingsGroup>
+            </SurfaceCard>
           )}
         </View>
       )}
 
       {section === 'Değerlendirmeler' && (
         <View style={layout.stack}>
-          <SettingsGroup style={{ padding: 15, gap: 12 }}>
+          <SurfaceCard style={{ padding: 15, gap: 12 }}>
             <SectionTitle icon={Star}>{t('Özellikler ve puanlar')}</SectionTitle>
             {page?.specs.map(s => (
               <Text key={s} style={layout.muted}>
@@ -328,12 +328,12 @@ export function ProductPage({
                 })}
               </View>
             )}
-          </SettingsGroup>
+          </SurfaceCard>
 
           {page?.purchases
             .filter(p => p.experience || p.monthReview)
             .map(p => (
-              <SettingsGroup key={p.id} style={{ padding: 15, gap: 8 }}>
+              <SurfaceCard key={p.id} style={{ padding: 15, gap: 8 }}>
                 <ProfileName
                   name={displayName(state.people[p.authorId]?.name)}
                   person={state.people[p.authorId]}
@@ -355,11 +355,11 @@ export function ProductPage({
                     {!!p.monthReview.text && <Text style={layout.body}>{p.monthReview.text}</Text>}
                   </>
                 )}
-              </SettingsGroup>
+              </SurfaceCard>
             ))}
 
           {!!page?.reasons.length && (
-            <SettingsGroup style={{ padding: 15, gap: 10 }}>
+            <SurfaceCard style={{ padding: 15, gap: 10 }}>
               <Text style={layout.heading}>{t('Kullanıcıların gerekçeleri')}</Text>
               {page.reasons.slice(0, 3).map((r, i) => (
                 <View key={r.postId + i}>
@@ -374,7 +374,7 @@ export function ProductPage({
                   </Pressable>
                 </View>
               ))}
-            </SettingsGroup>
+            </SurfaceCard>
           )}
         </View>
       )}
@@ -390,7 +390,7 @@ export function ProductPage({
             />
           )}
           {adding && remaining > 0 && (
-            <SettingsGroup style={{ padding: 14, gap: 12 }}>
+            <SurfaceCard style={{ padding: 14, gap: 12 }}>
               <PhotoField photos={draft} onChange={setDraft} limit={remaining} />
               <Button
                 title={t('Fotoğrafları paylaş')}
@@ -402,7 +402,7 @@ export function ProductPage({
                   }
                 }}
               />
-            </SettingsGroup>
+            </SurfaceCard>
           )}
           {!photos.length && <Empty icon={Images} message={t('Bu modelin ilk fotoğrafını paylaşabilirsin.')} />}
           <PhotoGallery

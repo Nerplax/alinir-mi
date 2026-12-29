@@ -47,6 +47,10 @@ type Feed = 'all' | 'personal';
 type PostKind = 'all' | 'poll' | 'comparison';
 type PageBoundary = { cursor: string; last: Pick<Post, 'createdAt' | 'id'> } | { cursor: null };
 
+function FeedListSpacer() {
+  return <View style={{ height: 10 }} />;
+}
+
 export function FeedScreen(props: Props) {
   const [feed, setFeed] = useState<Feed>('all');
   const [postKind, setPostKind] = useState<PostKind>('all');
@@ -247,6 +251,10 @@ function FeedView({ state, busy, perform, onOpen, error, onProfile, onAsk, onHel
     () => ({ active, busy, me: state.me, people: state.people }),
     [active, busy, state.me, state.people],
   );
+  const listExtraData = useMemo(
+    () => ({ busy, me: state.me }),
+    [busy, state.me],
+  );
 
   const nativeRefreshControl =
     Platform.OS === 'web' ? undefined : (
@@ -384,8 +392,10 @@ function FeedView({ state, busy, perform, onOpen, error, onProfile, onAsk, onHel
           <FlatList
             ref={listScroll}
             data={posts}
+            extraData={listExtraData}
             keyExtractor={item => item.id}
             contentContainerStyle={styles.list}
+            ItemSeparatorComponent={FeedListSpacer}
             refreshControl={nativeRefreshControl}
             windowSize={7}
             maxToRenderPerBatch={8}
@@ -397,11 +407,15 @@ function FeedView({ state, busy, perform, onOpen, error, onProfile, onAsk, onHel
                 void loadPage(boundary.cursor);
               }
             }}
-            renderItem={({ item: p }) => <QuestionRow post={p} onOpen={onOpen} onComments={setDiscussion} />}
+            renderItem={({ item: p }) => (
+              <QuestionRow post={p} state={state} busy={busy} perform={perform} onOpen={onOpen} onComments={setDiscussion} />
+            )}
             ListFooterComponent={
               boundary.cursor && !failure ? (
                 loading ? <Loading /> : (
-                  <Button kind="secondary" title={t('Daha fazla soru yükle')} onPress={() => void loadPage(boundary.cursor)} />
+                  <View style={{ paddingTop: 10 }}>
+                    <Button kind="secondary" title={t('Daha fazla soru yükle')} onPress={() => void loadPage(boundary.cursor)} />
+                  </View>
                 )
               ) : undefined
             }
@@ -524,7 +538,7 @@ const makeStyles = (color: Palette) => StyleSheet.create({
     borderColor:color.line,backgroundColor:color.elevated,
   },
   kindText:{fontSize:12,lineHeight:15,color:color.muted,...regularFace(color)},
-  list:{paddingHorizontal:16,paddingTop:4,paddingBottom:14},
+  list:{paddingHorizontal:14,paddingTop:10,paddingBottom:20},
   overlay: { flex:1,justifyContent:'flex-end',backgroundColor:color.scrim },
   sheet: {
     maxHeight: '85%',
